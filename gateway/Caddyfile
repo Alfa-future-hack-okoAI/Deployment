@@ -40,6 +40,13 @@ api.alfa-future-hack-okoai.ru {
 			header_up -X-Role
 		}
 	}
+	handle_path /api/news-collector-service/* {
+		reverse_proxy news-api:8000 {
+			header_up -X-Service-Key
+			header_up -X-User-ID
+			header_up -X-Role
+		}
+	}
 	handle {
 		respond "Маршрут не найден" 404
 	}

@@ -40,7 +40,7 @@ Gateway или скриптов применяет общую конфигура
 - Caddy: Gateway, автоматическое получение/продление TLS-сертификатов.
 - Три API и шесть workers; ML и Insight пока не развёрнуты.
 
-БД, RabbitMQ management, MinIO, Keycloak admin и News API не имеют публичных
+БД, RabbitMQ management, MinIO и Keycloak admin не имеют публичных
 маршрутов. На хосте публикуются 80/443 Gateway; SSH остаётся существующим.
 Docker-сеть `okoai-backend` допускает исходящие запросы коллектора и получение TLS.
 Когда добавится ML, подключите его к этой сети и задайте его внутренний URL BI;
@@ -52,14 +52,20 @@ Docker-сеть `okoai-backend` допускает исходящие запро
 |---|---|
 | Swagger Account | https://api.alfa-future-hack-okoai.ru/api/account-service/docs |
 | Swagger BI | https://api.alfa-future-hack-okoai.ru/api/business-impact-service/docs |
+| Swagger News-Collector | https://api.alfa-future-hack-okoai.ru/api/news-collector-service/docs |
 | Account API | https://api.alfa-future-hack-okoai.ru/api/account-service |
 | BI API | https://api.alfa-future-hack-okoai.ru/api/business-impact-service/v1 |
+| News-Collector API | https://api.alfa-future-hack-okoai.ru/api/news-collector-service |
 | Issuer Keycloak | https://auth.alfa-future-hack-okoai.ru/realms/account-hack |
 
 DNS api/auth должен указывать на сервер; входящие TCP 80/443 нужны для HTTPS.
 Корневой домен зарезервирован под будущий фронтенд.
-Account получает полный исходный путь; у BI Gateway удаляет только внешний
-`/api/business-impact-service`, а Uvicorn root_path обеспечивает корректный Swagger.
+Account получает полный исходный путь; у BI и News-Collector Gateway удаляет
+соответственно `/api/business-impact-service` и `/api/news-collector-service`,
+а Uvicorn root_path обеспечивает корректный Swagger и адреса запросов из него.
+Список собранных исходных новостей доступен через
+`GET /api/news-collector-service/news?page=1&page_size=20`; это данные коллектора
+до обработки ML. Существующий GET /news не требует авторизации.
 Bearer и Idempotency-Key сохраняются. Входные X-Service-Key/X-User-ID/X-Role
 удаляются: браузер не получает внутренний доступ вместо пользовательского JWT.
 CORS разрешает корневой домен и локальные origins портов 5173/3000.
