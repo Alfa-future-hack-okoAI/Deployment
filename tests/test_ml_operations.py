@@ -38,6 +38,38 @@ class MLOperationsTests(unittest.TestCase):
             self.assertEqual(production.read_text(), original)
             self.assertEqual((shared / "ml.env").stat().st_mode & 0o777, 0o600)
 
+    def test_gateway_migration_preserves_secrets_and_survives_regular_deploy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / "shared"
+            shared.mkdir()
+            production = shared / "production.env"
+            production.write_text("ML_RABBIT_PASSWORD=test-only-password\n")
+            (shared / "ml.env").write_text(
+                "LLM_BASE_URL=https://previous.example/v1\nLLM_API_KEY=preserve-key\n"
+                "MODEL_CHAT=preserve-model\nLLM_BUDGET_RUB_PER_DAY=42\n")
+            first = configure.configure(root)
+            self.assertEqual(first["LLM_BASE_URL"], "https://previous.example/v1")
+            migrated = configure.configure(root, base_url="https://api.alfahack-gateway26.ru/v1")
+            self.assertEqual(migrated, {**first, "LLM_BASE_URL": "https://api.alfahack-gateway26.ru/v1"})
+            self.assertEqual(configure.configure(root), migrated)
+            self.assertEqual(production.read_text(), "ML_RABBIT_PASSWORD=test-only-password\n")
+
+    def test_invalid_gateway_does_not_modify_runtime_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / "shared"
+            shared.mkdir()
+            (shared / "production.env").write_text("ML_RABBIT_PASSWORD=test-only-password\n")
+            path = shared / "ml.env"
+            original = "LLM_API_KEY=preserve-key\n"
+            path.write_text(original)
+            for url in ("http://example.com/v1", "https://user:password@example.com/v1",
+                        "https://example.com/v1?key=value", "https://example.com/v1\nEXTRA=1"):
+                with self.assertRaises(ValueError):
+                    configure.configure(root, base_url=url)
+                self.assertEqual(path.read_text(), original)
+
     def test_state_is_preserved_and_backup_can_be_read_after_update(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(prepare.os, "chown"):
             root = Path(directory).resolve()
