@@ -115,7 +115,7 @@ jobs:
           done
           tar --exclude=__pycache__ --exclude='*.pyc' -czf - compose.yaml gateway scripts images |
             ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
-              "umask 077; tar -xzf - -C '$DEPLOY_ROOT/releases/$RELEASE_SHA'"
+              "umask 077; tar --extract --gzip --same-permissions --no-same-owner --file - --directory '$DEPLOY_ROOT/releases/$RELEASE_SHA'"
       - name: Authorize image download for this deployment
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
