@@ -163,6 +163,7 @@ services:
   rabbit-configure:
     <<: *account
     profiles: [ops]
+    user: '${BOOTSTRAP_UID:?}:${BOOTSTRAP_GID:?}'
     env_file: ${DEPLOY_ROOT}/shared/production.env
     command: [python, /ops/configure_rabbit.py]
     volumes: ['./scripts/configure_rabbit.py:/ops/configure_rabbit.py:ro']
