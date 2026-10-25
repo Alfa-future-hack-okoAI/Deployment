@@ -143,6 +143,7 @@ services:
   account-configure:
     <<: *account
     profiles: [ops]
+    user: '${BOOTSTRAP_UID:?}:${BOOTSTRAP_GID:?}'
     command: [python, -m, src.fixtures.configure_keycloak]
     volumes: ['${DEPLOY_ROOT}/shared/account-generated:/data/generated:ro']
     restart: 'no'
@@ -150,6 +151,7 @@ services:
   account-seed:
     <<: *account
     profiles: [ops]
+    user: '${BOOTSTRAP_UID:?}:${BOOTSTRAP_GID:?}'
     command: [python, -m, src.fixtures.load]
     volumes:
       - ${DEPLOY_ROOT}/shared/account-source:/data/source:ro
