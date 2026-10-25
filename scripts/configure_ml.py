@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import tempfile
+from urllib.parse import urlsplit
 
 
 def read_env(path):
@@ -17,7 +18,7 @@ def read_env(path):
     return result
 
 
-def configure(root: Path, *, key_file=None):
+def configure(root: Path, *, key_file=None, base_url=None):
     shared = root.resolve() / "shared"
     production = read_env(shared / "production.env")
     path = shared / "ml.env"
@@ -28,10 +29,17 @@ def configure(root: Path, *, key_file=None):
         "RABBITMQ_URL": f"amqp://ml:{password}@rabbitmq:5672/news",
         "ACCOUNT_RABBITMQ_URL": f"amqp://ml:{password}@rabbitmq:5672/account",
         "DATA_DIR": "/data", "STATE_DIR": "/state", "COMPANY_NAMES_CSV": "/data/companies_names.csv",
-        "LLM_BASE_URL": "https://changellenge.up.railway.app/v1", "LLM_API_KEY": "",
+        "LLM_BASE_URL": "https://api.alfahack-gateway26.ru/v1", "LLM_API_KEY": "",
         "LLM_BUDGET_RUB_PER_DAY": "300", "AUTO_CARDS": "0",
     }
     values = {**defaults, **existing}
+    if base_url is not None:
+        parsed = urlsplit(base_url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None or parsed.query or parsed.fragment
+                or any(char.isspace() for char in base_url)):
+            raise ValueError("LLM base URL must be HTTPS without credentials, query or fragment")
+        values["LLM_BASE_URL"] = base_url.rstrip("/")
     if key_file:
         key = Path(key_file).read_text().strip()
         if not key or "\n" in key or "\r" in key:
@@ -59,5 +67,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("--llm-key-file", type=Path)
+    parser.add_argument("--llm-base-url", help="Explicitly replace the runtime LLM gateway URL")
     args = parser.parse_args()
-    configure(args.root, key_file=args.llm_key_file)
+    configure(args.root, key_file=args.llm_key_file, base_url=args.llm_base_url)
