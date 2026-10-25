@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+export PYTHONDONTWRITEBYTECODE=1
+
+release_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+release_sha="$(basename "$release_dir")"
+deploy_root="${DEPLOY_ROOT:-/home/deploy/okoai}"
+if [[ ! "$release_sha" =~ ^[a-f0-9]{40}$ || "$release_dir" != "$deploy_root/releases/$release_sha" ]]; then
+  echo 'Invalid deployment release directory' >&2
+  exit 1
+fi
+test -r "$deploy_root/shared/production.env"
+python3 "$release_dir/scripts/validate_release.py" "$release_dir" > /dev/null
+mkdir -p "$deploy_root/state"
+exec 9>"$deploy_root/state/deploy.lock"
+flock -w 1800 9
+
+compose=(docker compose --project-name okoai
+  --env-file "$deploy_root/shared/production.env"
+  --env-file "$release_dir/images/account.env"
+  --env-file "$release_dir/images/business-impact.env"
+  --env-file "$release_dir/images/news-collector.env"
+  -f "$release_dir/compose.yaml")
+"${compose[@]}" config --quiet
+bootstrap=false
+if [[ ! -f "$deploy_root/state/bootstrap.ready" ]]; then
+  bootstrap=true
+  for source in df_Fid_Uid_link_hack.csv df_Uid_data_hack.csv df_Uid_payment_hack.csv; do
+    test -s "$deploy_root/shared/account-source/$source" || { echo "Missing initial dataset: $source" >&2; exit 1; }
+  done
+fi
+
+previous_dir=''
+if [[ -L "$deploy_root/current" ]]; then previous_dir="$(readlink -f "$deploy_root/current")"; fi
+changed=()
+config_changed=false
+if [[ -n "$previous_dir" ]]; then
+  if ! cmp -s "$release_dir/compose.yaml" "$previous_dir/compose.yaml" || \
+     ! diff -qr "$release_dir/gateway" "$previous_dir/gateway" > /dev/null || \
+     ! diff -qr --exclude=__pycache__ --exclude='*.pyc' "$release_dir/scripts" "$previous_dir/scripts" > /dev/null; then
+    config_changed=true
+  fi
+fi
+for group in account business-impact news-collector; do
+  if [[ "$bootstrap" == true || "$config_changed" == true || ! -f "$previous_dir/images/$group.env" ]] || ! cmp -s "$release_dir/images/$group.env" "$previous_dir/images/$group.env"; then
+    changed+=("$group")
+  fi
+done
+
+# Infrastructure/config changes are explicit, and never remove persistent volumes.
+apply_infra="${APPLY_INFRA:-false}"
+if [[ "$bootstrap" == true || "$config_changed" == true ]]; then apply_infra=true; fi
+if [[ "$apply_infra" == true ]]; then
+  "${compose[@]}" pull account-db bi-db news-db keycloak-db rabbitmq minio keycloak gateway
+  "${compose[@]}" up -d --no-build --wait --wait-timeout 240 account-db bi-db news-db keycloak-db rabbitmq minio
+fi
+
+if [[ "$apply_infra" != true && -n "$previous_dir" ]]; then
+  minio_changed="$(python3 - "$release_dir" "$previous_dir" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / 'scripts'))
+from validate_release import read_group
+print(str(read_group(Path(sys.argv[1]), 'account')['MINIO_IMAGE'] != read_group(Path(sys.argv[2]), 'account')['MINIO_IMAGE']).lower())
+PY
+)"
+  if [[ "$minio_changed" == true ]]; then
+    "${compose[@]}" pull minio
+    "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 120 minio
+  fi
+fi
+
+if [[ "$bootstrap" == true ]]; then
+  "${compose[@]}" pull account-prepare
+  "${compose[@]}" run --rm --no-deps account-prepare
+  "${compose[@]}" run --rm --no-deps rabbit-configure
+  "${compose[@]}" up -d --no-build --wait --wait-timeout 1200 keycloak
+fi
+
+for group in "${changed[@]}"; do
+  case "$group" in
+    account) services=(account-api account-outbox account-ai-results); migrate=account-migrate ;;
+    business-impact) services=(bi-api bi-ml-results); migrate=bi-migrate ;;
+    news-collector) services=(news-api news-cbr news-interfax news-outbox); migrate=news-migrate ;;
+  esac
+  "${compose[@]}" pull "$migrate" "${services[@]}"
+  "${compose[@]}" stop --timeout 35 "${services[@]}"
+  "${compose[@]}" run --rm --no-deps "$migrate"
+  if [[ "$bootstrap" == true && "$group" == account ]]; then
+    "${compose[@]}" run --rm --no-deps account-configure
+    "${compose[@]}" run --rm --no-deps account-seed
+  fi
+  "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 180 "${services[@]}"
+done
+
+if [[ "$apply_infra" == true ]]; then
+  "${compose[@]}" up -d --no-build --wait --wait-timeout 1200 keycloak
+  "${compose[@]}" up -d --no-deps --no-build --force-recreate gateway
+fi
+
+for endpoint in \
+  'https://api.alfa-future-hack-okoai.ru/api/account-service/ready' \
+  'https://api.alfa-future-hack-okoai.ru/api/business-impact-service/ready' \
+  'https://auth.alfa-future-hack-okoai.ru/realms/account-hack/.well-known/openid-configuration'; do
+  curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 "$endpoint" > /dev/null
+done
+
+touch "$deploy_root/state/bootstrap.ready"
+if [[ -n "$previous_dir" && "$previous_dir" != "$release_dir" ]]; then
+  ln -sfn "$previous_dir" "$deploy_root/previous"
+fi
+ln -sfn "$release_dir" "$deploy_root/current.next"
+python3 -c 'import os,sys; os.replace(sys.argv[1],sys.argv[2])' "$deploy_root/current.next" "$deploy_root/current"
+printf 'Deployment %s applied successfully\n' "$release_sha"

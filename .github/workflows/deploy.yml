@@ -1,0 +1,134 @@
+name: Validate and deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths: [images/**, compose.yaml, gateway/**, scripts/**, .github/workflows/deploy.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
+concurrency:
+  group: okoai-production
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.manifests.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          persist-credentials: false
+      - name: Validate deployment scripts and configuration
+        run: |
+          python3 -m unittest discover -s tests -v
+          bash -n scripts/deploy.sh
+          python3 scripts/init_secrets.py "$RUNNER_TEMP/okoai-check"
+          python3 scripts/validate_release.py . --example > /dev/null
+          docker compose --env-file "$RUNNER_TEMP/okoai-check/shared/production.env" \
+            --env-file images/account.env.example \
+            --env-file images/business-impact.env.example \
+            --env-file images/news-collector.env.example config --quiet
+          docker run --rm -v "$PWD/gateway/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - id: manifests
+        name: Check that all application images have been published
+        run: |
+          if [[ -f images/account.env && -f images/business-impact.env && -f images/news-collector.env ]]; then
+            python3 scripts/validate_release.py . > /dev/null
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'Waiting for the first publication from all three application repositories.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  deploy:
+    needs: validate
+    if: github.event_name != 'pull_request' && needs.validate.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_ROOT: /home/deploy/okoai
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Prepare release and SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$DEPLOY_HOST" && test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
+          release_sha="$(git rev-parse HEAD)"
+          [[ "$release_sha" =~ ^[a-f0-9]{40}$ ]]
+          python3 scripts/validate_release.py . > /dev/null
+          echo "RELEASE_SHA=$release_sha" >> "$GITHUB_ENV"
+          install -d -m 700 "$RUNNER_TEMP/deploy-ssh"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy-ssh/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/deploy-ssh/known_hosts"
+          cat > "$RUNNER_TEMP/deploy-ssh/config" <<EOF
+          Host target
+              HostName $DEPLOY_HOST
+              User deploy
+              IdentityFile $RUNNER_TEMP/deploy-ssh/key
+              UserKnownHostsFile $RUNNER_TEMP/deploy-ssh/known_hosts
+              BatchMode yes
+              IdentitiesOnly yes
+              StrictHostKeyChecking yes
+              ConnectTimeout 25
+              ServerAliveInterval 20
+              ServerAliveCountMax 3
+              ControlMaster auto
+              ControlPath $RUNNER_TEMP/deploy-ssh/control
+              ControlPersist 600
+          EOF
+      - name: Upload release
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target "mkdir -p '$DEPLOY_ROOT/releases/$RELEASE_SHA'"; then break; fi
+            [[ "$attempt" != 3 ]] || exit 1
+            sleep 3
+          done
+          tar --exclude=__pycache__ --exclude='*.pyc' -czf - compose.yaml gateway scripts images |
+            ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
+              "umask 077; tar -xzf - -C '$DEPLOY_ROOT/releases/$RELEASE_SHA'"
+      - name: Authorize image download for this deployment
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" |
+            ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
+              "umask 077; mkdir -p '$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker'; docker --config '$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker' login ghcr.io --username '$GITHUB_ACTOR' --password-stdin"
+      - name: Apply selected images
+        run: |
+          ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
+            "DEPLOY_ROOT='$DEPLOY_ROOT' DOCKER_CONFIG='$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker' bash '$DEPLOY_ROOT/releases/$RELEASE_SHA/scripts/deploy.sh'"
+      - name: Remove temporary registry and SSH credentials
+        if: always()
+        run: |
+          if [[ -n "${RELEASE_SHA:-}" && -f "$RUNNER_TEMP/deploy-ssh/config" ]]; then
+            ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
+              "rm -f '$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker/config.json'" || true
+            ssh -O exit -F "$RUNNER_TEMP/deploy-ssh/config" target || true
+          fi
+          rm -rf "$RUNNER_TEMP/deploy-ssh"

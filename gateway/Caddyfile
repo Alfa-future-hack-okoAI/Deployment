@@ -1,0 +1,57 @@
+{
+	admin off
+}
+
+(cors) {
+	@allowed_origin header_regexp Origin ^https://alfa-future-hack-okoai[.]ru$|^http://localhost:(5173|3000)$
+	header @allowed_origin {
+		Access-Control-Allow-Origin "{http.request.header.Origin}"
+		Access-Control-Allow-Methods "GET, POST, PATCH, PUT, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Authorization, Content-Type, Idempotency-Key, X-Request-ID"
+		Access-Control-Expose-Headers "Location, Content-Disposition, WWW-Authenticate"
+		Vary Origin
+	}
+	@preflight {
+		method OPTIONS
+		header_regexp Origin ^https://alfa-future-hack-okoai[.]ru$|^http://localhost:(5173|3000)$
+	}
+	respond @preflight 204
+}
+
+api.alfa-future-hack-okoai.ru {
+	import cors
+	encode zstd gzip
+	header -Server
+	request_body {
+		max_size 22MB
+	}
+	@account path /api/account-service /api/account-service/*
+	handle @account {
+		reverse_proxy account-api:8000 {
+			header_up -X-Service-Key
+			header_up -X-User-ID
+			header_up -X-Role
+		}
+	}
+	handle_path /api/business-impact-service/* {
+		reverse_proxy bi-api:8000 {
+			header_up -X-Service-Key
+			header_up -X-User-ID
+			header_up -X-Role
+		}
+	}
+	handle {
+		respond "Маршрут не найден" 404
+	}
+}
+
+auth.alfa-future-hack-okoai.ru {
+	header -Server
+	@oidc path /realms/account-hack/* /resources/* /robots.txt
+	handle @oidc {
+		reverse_proxy keycloak:8080
+	}
+	handle {
+		respond "Маршрут не найден" 404
+	}
+}
