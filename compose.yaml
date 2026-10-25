@@ -1,0 +1,261 @@
+name: okoai
+
+x-account: &account
+  image: ${ACCOUNT_IMAGE:?Select Account image in images/account.env}
+  platform: linux/amd64
+  env_file: ${DEPLOY_ROOT:?Set DEPLOY_ROOT}/shared/account.env
+  init: true
+  restart: unless-stopped
+  networks: [backend]
+
+x-bi: &bi
+  image: ${BI_IMAGE:?Select BI image in images/business-impact.env}
+  platform: linux/amd64
+  env_file: ${DEPLOY_ROOT}/shared/business-impact.env
+  init: true
+  restart: unless-stopped
+  networks: [backend]
+
+x-news: &news
+  image: ${NEWS_IMAGE:?Select News image in images/news-collector.env}
+  platform: linux/amd64
+  env_file: ${DEPLOY_ROOT}/shared/news-collector.env
+  init: true
+  restart: unless-stopped
+  networks: [backend]
+
+x-postgres: &postgres
+  image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+  restart: unless-stopped
+  networks: [backend]
+  healthcheck:
+    test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+    interval: 5s
+    timeout: 3s
+    retries: 30
+
+services:
+  account-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: account_service
+      POSTGRES_USER: account
+      POSTGRES_PASSWORD: ${ACCOUNT_DB_PASSWORD:?}
+    volumes: [account_postgres:/var/lib/postgresql/data]
+
+  bi-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: business_impact
+      POSTGRES_USER: impact
+      POSTGRES_PASSWORD: ${BI_DB_PASSWORD:?}
+    volumes: [bi_postgres:/var/lib/postgresql/data]
+
+  news-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: news_collector
+      POSTGRES_USER: news
+      POSTGRES_PASSWORD: ${NEWS_DB_PASSWORD:?}
+    volumes: [news_postgres:/var/lib/postgresql/data]
+
+  keycloak-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+    volumes: [keycloak_postgres:/var/lib/postgresql/data]
+
+  rabbitmq:
+    image: rabbitmq:4-management@sha256:c200fd496482cda18c412be4e6f244830e1e75949b8cf5f0e887cea9ea456109
+    hostname: okoai-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: okoai-admin
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD:?}
+    volumes: [rabbitmq_data:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
+    networks: [backend]
+
+  minio:
+    image: ${MINIO_IMAGE:?Select MinIO image in images/account.env}
+    platform: linux/amd64
+    command: [server, /data, --console-address, ':9001']
+    environment:
+      MINIO_ROOT_USER: okoai-minio
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?}
+    volumes: [minio_documents:/data]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:9000/minio/health/live']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    networks: [backend]
+
+  account-prepare:
+    <<: *account
+    profiles: [ops]
+    user: '${BOOTSTRAP_UID:?}:${BOOTSTRAP_GID:?}'
+    command: [python, -m, src.fixtures.prepare]
+    volumes:
+      - ${DEPLOY_ROOT}/shared/account-source:/data/source:ro
+      - ${DEPLOY_ROOT}/shared/account-generated:/data/generated
+    restart: 'no'
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1@sha256:a78d6b79572168cb25886b80a8b5b8d4ed4390743e3eecb810538683e209dd6b
+    command: [start, --import-realm]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+      KC_BOOTSTRAP_ADMIN_USERNAME: okoai-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?}
+      KC_HOSTNAME: https://auth.alfa-future-hack-okoai.ru
+      KC_HTTP_ENABLED: 'true'
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: 'true'
+      JAVA_OPTS_KC_HEAP: '-Xms256m -Xmx1024m'
+    volumes:
+      - ${DEPLOY_ROOT}/shared/account-generated/keycloak:/opt/keycloak/data/import:ro
+    depends_on:
+      keycloak-db: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - "{ printf 'HEAD /health/ready HTTP/1.0\r\n\r\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/127.0.0.1/9000"
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 90
+    restart: unless-stopped
+    networks: [backend]
+
+  account-configure:
+    <<: *account
+    profiles: [ops]
+    command: [python, -m, src.fixtures.configure_keycloak]
+    volumes: ['${DEPLOY_ROOT}/shared/account-generated:/data/generated:ro']
+    restart: 'no'
+
+  account-seed:
+    <<: *account
+    profiles: [ops]
+    command: [python, -m, src.fixtures.load]
+    volumes:
+      - ${DEPLOY_ROOT}/shared/account-source:/data/source:ro
+      - ${DEPLOY_ROOT}/shared/account-generated:/data/generated:ro
+    restart: 'no'
+
+  rabbit-configure:
+    <<: *account
+    profiles: [ops]
+    env_file: ${DEPLOY_ROOT}/shared/production.env
+    command: [python, /ops/configure_rabbit.py]
+    volumes: ['./scripts/configure_rabbit.py:/ops/configure_rabbit.py:ro']
+    restart: 'no'
+
+  account-migrate:
+    <<: *account
+    profiles: [ops]
+    command: [alembic, upgrade, head]
+    restart: 'no'
+
+  bi-migrate:
+    <<: *bi
+    profiles: [ops]
+    command: [alembic, upgrade, head]
+    restart: 'no'
+
+  news-migrate:
+    <<: *news
+    profiles: [ops]
+    command: [alembic, upgrade, head]
+    restart: 'no'
+
+  account-api:
+    <<: *account
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/account-service/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    stop_grace_period: 35s
+
+  account-outbox:
+    <<: *account
+    command: [python, -m, src.workers.outbox]
+    stop_grace_period: 35s
+
+  account-ai-results:
+    <<: *account
+    command: [python, -m, src.workers.ai_results]
+    stop_grace_period: 35s
+
+  bi-api:
+    <<: *bi
+    command: [uvicorn, 'src.main:app', --host, 0.0.0.0, --port, '8000', --root-path, /api/business-impact-service]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  bi-ml-results:
+    <<: *bi
+    command: [python, -m, src.workers.ml_results]
+    stop_grace_period: 35s
+
+  news-api:
+    <<: *news
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  news-cbr:
+    <<: *news
+    command: [python, -m, src.workers.cbr]
+
+  news-interfax:
+    <<: *news
+    command: [python, -m, src.workers.interfax]
+
+  news-outbox:
+    <<: *news
+    command: [python, -m, src.workers.outbox]
+    stop_grace_period: 35s
+
+  gateway:
+    image: caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    networks: [backend]
+
+networks:
+  backend:
+    name: okoai-backend
+
+volumes:
+  account_postgres:
+  bi_postgres:
+  news_postgres:
+  keycloak_postgres:
+  rabbitmq_data:
+  minio_documents:
+  caddy_data:
+  caddy_config:
