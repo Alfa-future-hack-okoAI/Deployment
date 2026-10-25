@@ -109,7 +109,9 @@ services:
     restart: 'no'
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.1@sha256:a78d6b79572168cb25886b80a8b5b8d4ed4390743e3eecb810538683e209dd6b
+    # Pin the platform manifest: Quay's index digest is not resolved by the server.
+    image: quay.io/keycloak/keycloak:26.8.1@sha256:3e1ac632e743660017b1e6bb4c3ffc800fd02c82cdd0db858cd03456a98a8dfc
+    platform: linux/amd64
     command: [start, --import-realm]
     environment:
       KC_DB: postgres

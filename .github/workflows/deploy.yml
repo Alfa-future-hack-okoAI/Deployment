@@ -39,6 +39,10 @@ jobs:
             --env-file images/account.env.example \
             --env-file images/business-impact.env.example \
             --env-file images/news-collector.env.example config --quiet
+          docker compose --env-file "$RUNNER_TEMP/okoai-check/shared/production.env" \
+            --env-file images/account.env.example \
+            --env-file images/business-impact.env.example \
+            --env-file images/news-collector.env.example pull account-db rabbitmq keycloak gateway
           docker run --rm -v "$PWD/gateway/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
