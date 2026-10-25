@@ -102,6 +102,7 @@ fi
 for endpoint in \
   'https://api.alfa-future-hack-okoai.ru/api/account-service/ready' \
   'https://api.alfa-future-hack-okoai.ru/api/business-impact-service/ready' \
+  'https://api.alfa-future-hack-okoai.ru/api/news-collector-service/ready' \
   'https://auth.alfa-future-hack-okoai.ru/realms/account-hack/.well-known/openid-configuration'; do
   curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 "$endpoint" > /dev/null
 done
