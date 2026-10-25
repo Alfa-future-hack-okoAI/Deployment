@@ -8,6 +8,7 @@ GROUPS = {
     "account": {"ACCOUNT_IMAGE": "account-service", "MINIO_IMAGE": "account-service-minio", "ACCOUNT_COMMIT": None},
     "business-impact": {"BI_IMAGE": "business-impact-service", "BI_COMMIT": None},
     "news-collector": {"NEWS_IMAGE": "news-collector-service", "NEWS_COMMIT": None},
+    "ml": {"ML_IMAGE": "ml-service", "ML_COMMIT": None},
 }
 
 
@@ -34,7 +35,9 @@ def read_group(root: Path, group: str, *, example=False):
 
 
 def validate(root: Path, *, example=False):
-    return {group: read_group(root, group, example=example) for group in GROUPS}
+    # Первое подключение ML не блокирует уже работающие три сервиса.
+    return {group: read_group(root, group, example=example) for group in GROUPS
+            if group != "ml" or example or (root / "images/ml.env").exists()}
 
 
 if __name__ == "__main__":
