@@ -242,6 +242,47 @@ services:
     command: [python, -m, src.workers.outbox]
     stop_grace_period: 35s
 
+  ml-prepare:
+    image: ${ML_IMAGE:-ghcr.io/alfa-future-hack-okoai/ml-service:unpublished}
+    platform: linux/amd64
+    profiles: [ml-ops]
+    user: '0:0'
+    command: [python, /ops/prepare_ml_state.py]
+    environment:
+      ML_RELEASE_COMMIT: ${ML_COMMIT:-unpublished}
+    volumes:
+      - ml_state:/state
+      - ml_data:/data
+      - ${DEPLOY_ROOT}/shared/account-source:/input/source:ro
+      - ${DEPLOY_ROOT}/shared/account-generated/companies_names.csv:/input/companies_names.csv:ro
+      - ./scripts/prepare_ml_state.py:/ops/prepare_ml_state.py:ro
+    restart: 'no'
+    network_mode: none
+
+  ml:
+    image: ${ML_IMAGE:-ghcr.io/alfa-future-hack-okoai/ml-service:unpublished}
+    platform: linux/amd64
+    profiles: [ml]
+    env_file:
+      - path: ${DEPLOY_ROOT}/shared/ml.env
+        required: false
+    command: [uvicorn, 'alfa_ml.api:app', --host, 0.0.0.0, --port, '8090', --workers, '1', --root-path, /api/ml-service, --timeout-graceful-shutdown, '210']
+    volumes:
+      - ml_state:/state
+      - ml_data:/data:ro
+      - ./scripts/check_ml_ready.py:/ops/check_ml_ready.py:ro
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=5).close()"]
+      interval: 10s
+      timeout: 7s
+      start_period: 30s
+      retries: 18
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 240s
+    mem_limit: 2g
+    networks: [backend]
+
   gateway:
     image: caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
     ports: ['80:80', '443:443', '443:443/udp']
@@ -265,3 +306,5 @@ volumes:
   minio_documents:
   caddy_data:
   caddy_config:
+  ml_state:
+  ml_data:

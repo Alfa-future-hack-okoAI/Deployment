@@ -15,13 +15,19 @@ python3 "$release_dir/scripts/validate_release.py" "$release_dir" > /dev/null
 mkdir -p "$deploy_root/state"
 exec 9>"$deploy_root/state/deploy.lock"
 flock -w 1800 9
+python3 "$release_dir/scripts/configure_ml.py" "$deploy_root"
 
 compose=(docker compose --project-name okoai
   --env-file "$deploy_root/shared/production.env"
   --env-file "$release_dir/images/account.env"
   --env-file "$release_dir/images/business-impact.env"
-  --env-file "$release_dir/images/news-collector.env"
-  -f "$release_dir/compose.yaml")
+  --env-file "$release_dir/images/news-collector.env")
+ml_enabled=false
+if [[ -f "$release_dir/images/ml.env" ]]; then
+  ml_enabled=true
+  compose+=(--env-file "$release_dir/images/ml.env")
+fi
+compose+=(-f "$release_dir/compose.yaml")
 "${compose[@]}" config --quiet
 bootstrap=false
 if [[ ! -f "$deploy_root/state/bootstrap.ready" ]]; then
@@ -42,7 +48,14 @@ if [[ -n "$previous_dir" ]]; then
     config_changed=true
   fi
 fi
-for group in account business-impact news-collector; do
+groups=(account business-impact news-collector)
+if [[ "$ml_enabled" == true ]]; then
+  groups+=(ml)
+elif [[ -n "$previous_dir" && -f "$previous_dir/images/ml.env" ]]; then
+  echo 'Removing the selected ML image requires a separate decommission procedure' >&2
+  exit 1
+fi
+for group in "${groups[@]}"; do
   if [[ "$bootstrap" == true || "$config_changed" == true || ! -f "$previous_dir/images/$group.env" ]] || ! cmp -s "$release_dir/images/$group.env" "$previous_dir/images/$group.env"; then
     changed+=("$group")
   fi
@@ -79,20 +92,33 @@ if [[ "$bootstrap" == true ]]; then
 fi
 
 for group in "${changed[@]}"; do
+  stop_timeout=35
   case "$group" in
     account) services=(account-api account-outbox account-ai-results); migrate=account-migrate ;;
     business-impact) services=(bi-api bi-ml-results); migrate=bi-migrate ;;
     news-collector) services=(news-api news-cbr news-interfax news-outbox); migrate=news-migrate ;;
+    ml) services=(ml); migrate=''; stop_timeout=240 ;;
   esac
-  "${compose[@]}" pull "$migrate" "${services[@]}"
-  "${compose[@]}" stop --timeout 35 "${services[@]}"
-  "${compose[@]}" run --rm --no-deps "$migrate"
+  if [[ -n "$migrate" ]]; then
+    "${compose[@]}" pull "$migrate" "${services[@]}"
+  else
+    "${compose[@]}" pull "${services[@]}"
+  fi
+  "${compose[@]}" stop --timeout "$stop_timeout" "${services[@]}"
+  if [[ "$group" == ml ]]; then
+    "${compose[@]}" run --rm --no-deps ml-prepare
+  else
+    "${compose[@]}" run --rm --no-deps "$migrate"
+  fi
   if [[ "$bootstrap" == true && "$group" == account ]]; then
     "${compose[@]}" run --rm --no-deps account-configure
     "${compose[@]}" run --rm --no-deps account-seed
   fi
   "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 180 "${services[@]}"
 done
+if [[ "$ml_enabled" == true ]]; then
+  "${compose[@]}" exec -T ml python /ops/check_ml_ready.py
+fi
 
 if [[ "$apply_infra" == true ]]; then
   "${compose[@]}" up -d --no-build --wait --wait-timeout 1200 keycloak
@@ -106,6 +132,12 @@ for endpoint in \
   'https://auth.alfa-future-hack-okoai.ru/realms/account-hack/.well-known/openid-configuration'; do
   curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 "$endpoint" > /dev/null
 done
+if [[ "$ml_enabled" == true ]]; then
+  for resource in health docs openapi.json; do
+    curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 \
+      "https://api.alfa-future-hack-okoai.ru/api/ml-service/$resource" > /dev/null
+  done
+fi
 
 touch "$deploy_root/state/bootstrap.ready"
 if [[ -n "$previous_dir" && "$previous_dir" != "$release_dir" ]]; then

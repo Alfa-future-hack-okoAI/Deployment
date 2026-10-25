@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DeploymentIsolationTests(unittest.TestCase):
-    def scenario(self, *, fail=False):
+    def scenario(self, *, fail=False, changed_group="business-impact", first_ml=False, include_ml=True):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -22,15 +22,18 @@ class DeploymentIsolationTests(unittest.TestCase):
             for name in ("gateway", "scripts"):
                 shutil.copytree(ROOT / name, directory / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             (directory / "images").mkdir()
-            for name in ("account", "business-impact", "news-collector"):
+            groups = ["account", "business-impact", "news-collector"]
+            if include_ml and not (first_ml and directory == old):
+                groups.append("ml")
+            for name in groups:
                 value = (ROOT / "images" / (name + ".env.example")).read_text().replace("0" * 64, "c" * 64).replace("0" * 40, "d" * 40)
-                if directory == new and name == "business-impact":
+                if directory == new and name == changed_group:
                     value = value.replace("c" * 64, "e" * 64).replace("d" * 40, "f" * 40)
                 (directory / "images" / (name + ".env")).write_text(value)
         (root / "state").mkdir()
         (root / "state/bootstrap.ready").touch()
         (root / "shared").mkdir()
-        (root / "shared/production.env").write_text("DEPLOY_ROOT=" + str(root) + "\n")
+        (root / "shared/production.env").write_text("DEPLOY_ROOT=" + str(root) + "\nML_RABBIT_PASSWORD=test-only-password\n")
         (root / "current").symlink_to(old)
         stubs = root / "bin"
         stubs.mkdir()
@@ -71,6 +74,29 @@ if os.environ.get('FAIL_MIGRATION') and 'run' in sys.argv and 'bi-migrate' in sy
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((root / "current").resolve(), old)
         self.assertFalse(any("up" in call for call in calls))
+
+    def test_ml_release_does_not_restart_other_apps_and_backs_up_before_start(self):
+        root, old, new, result, calls = self.scenario(changed_group="ml")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stops = [call[call.index("stop") + 1:] for call in calls if "stop" in call]
+        self.assertEqual(stops, [["--timeout", "240", "ml"]])
+        runs = [call for call in calls if "run" in call]
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0][-1], "ml-prepare")
+        self.assertLess(calls.index(runs[0]), next(i for i, c in enumerate(calls) if "up" in c))
+        self.assertTrue(any("exec" in call and "/ops/check_ml_ready.py" in call for call in calls))
+        self.assertEqual((root / "current").resolve(), new)
+
+    def test_first_ml_image_can_be_added_without_touching_other_apps(self):
+        root, old, new, result, calls = self.scenario(changed_group="ml", first_ml=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c[-1] for c in calls if "run" in c], ["ml-prepare"])
+        self.assertEqual([c[-1] for c in calls if "stop" in c], ["ml"])
+
+    def test_existing_three_services_can_still_deploy_without_ml_image(self):
+        root, old, new, result, calls = self.scenario(include_ml=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("ml-prepare" in c or "/ops/check_ml_ready.py" in c for c in calls))
 
 
 if __name__ == "__main__":

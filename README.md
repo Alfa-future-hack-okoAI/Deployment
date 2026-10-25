@@ -7,7 +7,7 @@
 ## Автоматический сценарий
 
 1. Разработчик открывает PR из dev в main сервиса.
-2. CI выполняет все тесты с отдельными PostgreSQL/RabbitMQ/MinIO и проверяет сборку.
+2. CI выполняет тесты и проверяет сборку; Account/BI/News используют отдельную тестовую инфраструктуру, ML — синтетические CSV и временные SQLite без вызовов LLM.
 3. После merge в main CI публикует linux/amd64-образ с тегом SHA коммита.
 4. GitHub App с доступом только к Deployment записывает ссылку **по digest**
    в один файл `images/*.env`; остальные сервисы не изменяются.
@@ -25,10 +25,11 @@ Gateway или скриптов применяет общую конфигура
 | `images/account.env` | ACCOUNT_IMAGE: account-api, account-outbox, account-ai-results; MINIO_IMAGE |
 | `images/business-impact.env` | BI_IMAGE: bi-api, bi-ml-results |
 | `images/news-collector.env` | NEWS_IMAGE: news-api, news-cbr, news-interfax, news-outbox |
+| `images/ml.env` | ML_IMAGE: один процесс HTTP API и двух потребителей RabbitMQ; ml-prepare при обновлении |
 
 `.env.example` в images — демонстрация формата. Нулевой digest запрещён для
 развёртывания. Реальные `.env` создаются CI сервисов и должны отслеживаться Git.
-Пока не опубликованы все три сервиса, автоматическое применение ожидает их образы.
+Для начального запуска обязательны образы Account, BI и News. ML подключается при появлении `images/ml.env`; до первой публикации ML обновления трёх сервисов продолжают работать. После подключения удалять выбранный manifest ML без отдельной процедуры нельзя.
 Тег buildcache используется только для кэша сборки; он не выбирает runtime-версию.
 
 ## Состав сервера
@@ -38,13 +39,13 @@ Gateway или скриптов применяет общую конфигура
 - MinIO и постоянный volume документов.
 - Keycloak в production-режиме; realm account-hack, audience account-api.
 - Caddy: Gateway, автоматическое получение/продление TLS-сертификатов.
-- Три API и шесть workers; ML и Insight пока не развёрнуты.
+- Account/BI/News API и шесть workers. ML — один процесс на 8090 с HTTP API и двумя потребителями RabbitMQ. Insight подключается отдельно.
+- Постоянные volumes `ml_state` (SQLite, кеш LLM, пользовательские настройки, резервные копии) и `ml_data` (CSV только для чтения).
 
 БД, RabbitMQ management, MinIO и Keycloak admin не имеют публичных
 маршрутов. На хосте публикуются 80/443 Gateway; SSH остаётся существующим.
 Docker-сеть `okoai-backend` допускает исходящие запросы коллектора и получение TLS.
-Когда добавится ML, подключите его к этой сети и задайте его внутренний URL BI;
-сейчас новые задания анализа ожидают ML, поэтому новых карточек в BI не будет.
+BI уже обращается к ML по `http://ml:8090`. ML получает события Account из vhost `account`, новости — из `news`, публикует ответы с `result_id` и обработанные новости. BI получает события и забирает полные результаты/карточки через внутренний HTTP ML.
 
 ## Публичные адреса
 
@@ -53,6 +54,8 @@ Docker-сеть `okoai-backend` допускает исходящие запро
 | Swagger Account | https://api.alfa-future-hack-okoai.ru/api/account-service/docs |
 | Swagger BI | https://api.alfa-future-hack-okoai.ru/api/business-impact-service/docs |
 | Swagger News-Collector | https://api.alfa-future-hack-okoai.ru/api/news-collector-service/docs |
+| Swagger ML | https://api.alfa-future-hack-okoai.ru/api/ml-service/docs |
+| ML API | https://api.alfa-future-hack-okoai.ru/api/ml-service |
 | Account API | https://api.alfa-future-hack-okoai.ru/api/account-service |
 | BI API | https://api.alfa-future-hack-okoai.ru/api/business-impact-service/v1 |
 | News-Collector API | https://api.alfa-future-hack-okoai.ru/api/news-collector-service |
@@ -62,7 +65,7 @@ DNS api/auth должен указывать на сервер; входящие
 Корневой домен зарезервирован под будущий фронтенд.
 Account получает полный исходный путь; у BI и News-Collector Gateway удаляет
 соответственно `/api/business-impact-service` и `/api/news-collector-service`,
-а Uvicorn root_path обеспечивает корректный Swagger и адреса запросов из него.
+а Uvicorn root_path обеспечивает корректный Swagger и адреса запросов из него. Для ML Gateway также удаляет `/api/ml-service`, а Uvicorn задаёт такой же root_path без изменения кода приложения.
 Список собранных исходных новостей доступен через
 `GET /api/news-collector-service/news?page=1&page_size=20`; это данные коллектора
 до обработки ML. Существующий GET /news не требует авторизации.
@@ -82,6 +85,7 @@ CORS разрешает корневой домен и локальные origin
     account.env             # runtime Account
     business-impact.env     # runtime BI
     news-collector.env      # runtime News
+    ml.env                  # runtime ML, ключ LLM и два адреса RabbitMQ
     account-source/         # три исходных CSV выбранного набора Account
     account-generated/      # устойчивые демопароли/realm и обогащение
   releases/<Deployment-SHA>/ # Compose, scripts, Gateway и выбранные images
@@ -132,8 +136,8 @@ Workflows, администраторские права и доступ к се
 - `DEPLOY_SSH_KEY` — ключ удалённого пользователя deploy;
 - `DEPLOY_KNOWN_HOSTS` — заранее проверенный host key сервера.
 
-Для GHCR-пакетов account-service, account-service-minio, business-impact-service
-и news-collector-service в **Package settings → Manage Actions access** дайте
+Для GHCR-пакетов account-service, account-service-minio, business-impact-service,
+news-collector-service и ml-service в **Package settings → Manage Actions access** дайте
 репозиторию Deployment право Read. Это позволяет его GITHUB_TOKEN скачать
 приватные образы. У repo сервисов остаётся право Write на свои пакеты.
 Публикация приватного образа сама по себе не даёт другому repo права чтения.
@@ -150,7 +154,8 @@ SSH host key проверяется строго. Временный docker logi
 
 CI проверяет бизнес-поведение до публикации. Deployment проверяет синтаксис,
 manifest, применение миграций и readiness после запуска. Эти проверки не
-заменяют функциональные тесты и не доказывают наличие ML, которого пока нет.
+заменяют функциональные тесты и проверку фактической обработки задания и наполнения BI.
+Для ML отдельно проверяются HTTP и потребители обеих очередей.
 
 current меняется только после успешного deploy. При сбое он остаётся прежним,
 а логи показывают незавершённый этап. Частично обновлённые процессы могут уже
@@ -173,3 +178,25 @@ python3 scripts/validate_release.py . --example
 Тесты проверяют запрет подмены image/переменных и учебных digest, изоляцию
 обновления BI от Account/News/инфраструктуры и отсутствие отметки успеха при
 сбое миграции. CI дополнительно проверяет Compose с временными env-файлами.
+
+
+## Подключение и обновление ML
+
+1. В репозитории `ml` рабочая версия находится в `dev`. Первоначально `main` очищена и имеет отдельную историю. Релизный PR объединяет истории без force-push и переносит исходный код dev без изменений бизнес-логики. Далее обычные PR в main запускают тот же CI/CD, что у других сервисов.
+2. В `ml` создать environment `release` только для ветки main, variable `DEPLOYMENT_APP_ID` и secret `DEPLOYMENT_APP_PRIVATE_KEY` существующего App. App по-прежнему установлен только в Deployment.
+3. После merge в main ML публикует приватный `ghcr.io/alfa-future-hack-okoai/ml-service:<commit>` для linux/amd64 и записывает digest в `images/ml.env` Deployment. Выдать Deployment право Read к этому пакету в Manage Actions access.
+4. Deployment автоматически создаёт недостающий `shared/ml.env` из уже существующего `ML_RABBIT_PASSWORD`. Секреты других сервисов и существующие настройки ML сохраняются. Ключ LLM передаётся отдельно приватным файлом:
+
+   ```bash
+   python3 scripts/configure_ml.py /home/deploy/okoai --llm-key-file /secure/path/llm-key
+   ```
+
+   Ключ не попадает в Git, образ или журнал. После изменения runtime-конфигурации пересоздать только ML через проверенный deploy. Без ключа ML работает в replay, поэтому новые ответы LLM не гарантируются.
+5. При обновлении только `images/ml.env` другие приложения и инфраструктура не перезапускаются. Сначала скачивается новый образ, затем ML останавливается с таймаутом 240 секунд; offline-задача `ml-prepare` сохраняет согласованные резервные копии существующих SQLite и проверяет их целостность. Далее запускается единственный non-root процесс ML.
+6. `ml-prepare` копирует два CSV организаторов и `companies_names.csv` из серверного набора Account в `ml_data`. Пароли пользователей и Keycloak realm в ML не копируются. Runtime видит набор только для чтения. Основной источник контекста компании — события Account; CSV — запасной источник согласно коду ML.
+7. На пустом `ml_state` сам ML распаковывает штатный `snapshot/` из своего образа. Последующие деплои сохраняют состояние и не заменяют его снапшотом. Резервные копии перед обновлением: `/state/backups/<новый-ML-COMMIT>/` внутри volume.
+8. Readiness после запуска проверяет `/health` и наличие потребителя в каждой входной очереди. Gateway дополнительно проверяется по `/api/ml-service/health`, `/docs`, `/openapi.json`. Эти проверки не вызывают LLM.
+
+Текущий публичный ML API и Swagger открыты **без JWT и отдельного пароля** по согласованному решению для стенда. Проверка JWT остаётся в Account и BI; ML самостоятельно не проверяет доступ к компании. До появления `images/ml.env` маршрут ML может возвращать 502, поскольку upstream ещё не запущен.
+
+В `shared/ml.env`: `LLM_API_KEY`, разрешённый `LLM_BASE_URL`, бюджет `LLM_BUDGET_RUB_PER_DAY=300`, два AMQP URL, пути `/data` и `/state`, `AUTO_CARDS=0`. Модели и правила остаются исходными, их значения Deployment не переопределяет.
