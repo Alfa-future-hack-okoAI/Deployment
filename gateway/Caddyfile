@@ -70,3 +70,12 @@ auth.alfa-future-hack-okoai.ru {
 		respond "Маршрут не найден" 404
 	}
 }
+
+# Демосборка product (отдельный compose-проект на этом сервере, docs/frontend.md → «Фронтенд product»).
+# Её веб-контейнер подключён к сети okoai-backend под именем demo-web; сертификат Caddy получает сам.
+# Пока демо не запущено, Caddy отвечает 502 только на этом домене — остальные маршруты не затрагиваются.
+demo.alfa-future-hack-okoai.ru {
+	encode zstd gzip
+	header -Server
+	reverse_proxy demo-web:80
+}
