@@ -12,6 +12,8 @@ x-bi: &bi
   image: ${BI_IMAGE:?Select BI image in images/business-impact.env}
   platform: linux/amd64
   env_file: ${DEPLOY_ROOT}/shared/business-impact.env
+  environment:
+    POLISH_PRESENTATION: "true"
   init: true
   restart: unless-stopped
   networks: [backend]
@@ -206,6 +208,16 @@ services:
     command: [python, -m, src.workers.ai_results]
     stop_grace_period: 35s
 
+  account-daily:
+    <<: *account
+    profiles: [product]
+    command: [python, -m, src.workers.daily_ai_preparations]
+    environment:
+      AI_DAILY_PREPARATION_ENABLED: "true"
+      AI_DAILY_PREPARATION_USER_IDS: '${PRODUCT_DAILY_PREPARATION_USER_IDS:-["F_11036","F_64980","F_45687","F_12800","F_93095","F_7823"]}'
+      AI_DAILY_PREPARATION_CONCURRENCY: ${PRODUCT_DAILY_PREPARATION_CONCURRENCY:-8}
+    stop_grace_period: 35s
+
   bi-api:
     <<: *bi
     command: [uvicorn, 'src.main:app', --host, 0.0.0.0, --port, '8000', --root-path, /api/business-impact-service]
@@ -266,6 +278,8 @@ services:
     env_file:
       - path: ${DEPLOY_ROOT}/shared/ml.env
         required: false
+    environment:
+      AI_DAILY_PREPARATION_CONCURRENCY: ${PRODUCT_DAILY_PREPARATION_CONCURRENCY:-8}
     command: [uvicorn, 'alfa_ml.api:app', --host, 0.0.0.0, --port, '8090', --workers, '1', --root-path, /api/ml-service, --timeout-graceful-shutdown, '210']
     volumes:
       - ml_state:/state
@@ -281,6 +295,74 @@ services:
     restart: unless-stopped
     stop_grace_period: 240s
     mem_limit: 2g
+    networks: [backend]
+
+  insight-db:
+    <<: *postgres
+    profiles: [product]
+    env_file:
+      - path: ${DEPLOY_ROOT}/shared/insight.env
+        required: false
+    environment:
+      POSTGRES_DB: insight
+      POSTGRES_USER: insight
+    volumes: [insight_postgres:/var/lib/postgresql/data]
+
+  insight-service:
+    image: ${INSIGHT_IMAGE:-ghcr.io/alfa-future-hack-okoai/okoai-insight-service:unpublished}
+    profiles: [product]
+    platform: linux/amd64
+    env_file:
+      - path: ${DEPLOY_ROOT}/shared/insight.env
+        required: false
+    environment:
+      LISTEN_ADDR: :8082
+      BI_URL: http://bi-api:8000
+      ML_URL: http://ml:8090
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8082/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+
+  api-gateway:
+    image: ${GATEWAY_IMAGE:-ghcr.io/alfa-future-hack-okoai/okoai-api-gateway:unpublished}
+    profiles: [product]
+    platform: linux/amd64
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8088
+      ACCOUNT_URL: http://account-api:8000
+      BUSINESS_IMPACT_URL: http://bi-api:8000
+      INSIGHT_URL: http://insight-service:8082
+      CORS_ORIGINS: https://demo.alfa-future-hack-okoai.ru
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8088/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+
+  product-web:
+    image: ${PRODUCT_IMAGE:-ghcr.io/alfa-future-hack-okoai/okoai-product-web:unpublished}
+    profiles: [product]
+    platform: linux/amd64
+    environment:
+      GATEWAY_API_URL: http://api-gateway:8088
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1/login']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    restart: unless-stopped
     networks: [backend]
 
   gateway:
@@ -308,3 +390,4 @@ volumes:
   caddy_config:
   ml_state:
   ml_data:
+  insight_postgres:

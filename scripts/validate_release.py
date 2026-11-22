@@ -9,7 +9,20 @@ GROUPS = {
     "business-impact": {"BI_IMAGE": "business-impact-service", "BI_COMMIT": None},
     "news-collector": {"NEWS_IMAGE": "news-collector-service", "NEWS_COMMIT": None},
     "ml": {"ML_IMAGE": "ml-service", "ML_COMMIT": None},
+    "product": {"PRODUCT_IMAGE": "okoai-product-web", "PRODUCT_COMMIT": None},
+    "api-gateway": {"GATEWAY_IMAGE": "okoai-api-gateway", "GATEWAY_COMMIT": None},
+    "insight": {"INSIGHT_IMAGE": "okoai-insight-service", "INSIGHT_COMMIT": None},
 }
+BACKEND_GROUPS = ("account", "business-impact", "news-collector", "ml")
+SOURCE_GROUPS = ("product", "api-gateway", "insight")
+
+
+def validate_selection(root: Path) -> bool:
+    if not all((root / "images" / (group + ".env")).is_file() for group in GROUPS):
+        return False
+    for group in GROUPS:
+        read_group(root, group)
+    return True
 
 
 def read_group(root: Path, group: str, *, example=False):
@@ -35,12 +48,18 @@ def read_group(root: Path, group: str, *, example=False):
 
 
 def validate(root: Path, *, example=False):
-    # Первое подключение ML не блокирует уже работающие три сервиса.
-    return {group: read_group(root, group, example=example) for group in GROUPS
-            if group != "ml" or example or (root / "images/ml.env").exists()}
+    groups = list(BACKEND_GROUPS[:3])
+    if example or (root / "images/ml.env").exists():
+        groups.append("ml")
+    if example or any((root / "images" / (group + ".env")).exists() for group in SOURCE_GROUPS):
+        groups.extend(SOURCE_GROUPS)
+    return {group: read_group(root, group, example=example) for group in groups}
 
 
 if __name__ == "__main__":
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-    result = validate(root, example="--example" in sys.argv[2:])
-    print(json.dumps(result, indent=2))
+    if "--selection" in sys.argv[2:]:
+        print("true" if validate_selection(root) else "false")
+    else:
+        result = validate(root, example="--example" in sys.argv[2:])
+        print(json.dumps(result, indent=2))

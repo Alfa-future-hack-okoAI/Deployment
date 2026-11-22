@@ -27,6 +27,14 @@ if [[ -f "$release_dir/images/ml.env" ]]; then
   ml_enabled=true
   compose+=(--env-file "$release_dir/images/ml.env")
 fi
+integrated=false
+if [[ -f "$release_dir/images/product.env" ]]; then
+  integrated=true
+  python3 "$release_dir/scripts/configure_insight.py" "$deploy_root"
+  for group in insight api-gateway product; do
+    compose+=(--env-file "$release_dir/images/$group.env")
+  done
+fi
 compose+=(-f "$release_dir/compose.yaml")
 "${compose[@]}" config --quiet
 bootstrap=false
@@ -54,6 +62,11 @@ if [[ "$ml_enabled" == true ]]; then
 elif [[ -n "$previous_dir" && -f "$previous_dir/images/ml.env" ]]; then
   echo 'Removing the selected ML image requires a separate decommission procedure' >&2
   exit 1
+fi
+if [[ "$integrated" == true ]]; then
+  groups+=(insight api-gateway product)
+  # Проверяем доступ к приватным образам до замены работающих контейнеров.
+  "${compose[@]}" pull insight-service api-gateway product-web
 fi
 for group in "${groups[@]}"; do
   if [[ "$bootstrap" == true || "$config_changed" == true || ! -f "$previous_dir/images/$group.env" ]] || ! cmp -s "$release_dir/images/$group.env" "$previous_dir/images/$group.env"; then
@@ -98,7 +111,16 @@ for group in "${changed[@]}"; do
     business-impact) services=(bi-api bi-ml-results); migrate=bi-migrate ;;
     news-collector) services=(news-api news-cbr news-interfax news-outbox); migrate=news-migrate ;;
     ml) services=(ml); migrate=''; stop_timeout=240 ;;
+    insight) services=(insight-service); migrate='' ;;
+    api-gateway) services=(api-gateway); migrate='' ;;
+    product) services=(product-web); migrate='' ;;
   esac
+  if [[ "$integrated" == true && "$group" == account ]]; then
+    "${compose[@]}" stop --timeout 35 account-daily
+  fi
+  if [[ "$group" == insight ]]; then
+    "${compose[@]}" up -d --no-build --wait --wait-timeout 120 insight-db
+  fi
   if [[ -n "$migrate" ]]; then
     "${compose[@]}" pull "$migrate" "${services[@]}"
   else
@@ -107,7 +129,7 @@ for group in "${changed[@]}"; do
   "${compose[@]}" stop --timeout "$stop_timeout" "${services[@]}"
   if [[ "$group" == ml ]]; then
     "${compose[@]}" run --rm --no-deps ml-prepare
-  else
+  elif [[ -n "$migrate" ]]; then
     "${compose[@]}" run --rm --no-deps "$migrate"
   fi
   if [[ "$bootstrap" == true && "$group" == account ]]; then
@@ -118,6 +140,9 @@ for group in "${changed[@]}"; do
 done
 if [[ "$ml_enabled" == true ]]; then
   "${compose[@]}" exec -T ml python /ops/check_ml_ready.py
+fi
+if [[ "$integrated" == true ]]; then
+  "${compose[@]}" up -d --no-deps --no-build account-daily
 fi
 
 if [[ "$apply_infra" == true ]]; then
@@ -136,6 +161,12 @@ if [[ "$ml_enabled" == true ]]; then
   for resource in health docs openapi.json; do
     curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 \
       "https://api.alfa-future-hack-okoai.ru/api/ml-service/$resource" > /dev/null
+  done
+fi
+if [[ "$integrated" == true ]]; then
+  for resource in profile 'api/account-service/auth/users?page_size=1'; do
+    curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 \
+      "https://demo.alfa-future-hack-okoai.ru/$resource" > /dev/null
   done
 fi
 

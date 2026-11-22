@@ -1,5 +1,22 @@
 # Deployment
 
+## Ветка main-final
+
+Публикация семи компонентов выполняется после успешных проверок при push в
+`main-final` соответствующего репозитория.
+
+- Каждый репозиторий публикует образ в GHCR и обновляет `images/*.env`
+  в `Deployment/main-final` через существующий GitHub App. Окружение
+  `release` содержит `DEPLOYMENT_APP_PRIVATE_KEY` и `DEPLOYMENT_APP_ID`.
+- Deployment ждёт все семь версий и скачивает образы по указанным digest.
+  Приватным пакетам Product, Gateway и Insight требуется Actions Read для Deployment.
+- Caddy направляет домен `demo.alfa-future-hack-okoai.ru` в Product, который
+  использует Go API Gateway. Сохраняются действующие базы Account, BI, News,
+  Keycloak, ML и их тома. Insight использует собственный PostgreSQL.
+- Account готовит недостающие карточки в 06:00 МСК для выбранных демопользователей.
+  Список и параллельность задаются через `PRODUCT_DAILY_PREPARATION_USER_IDS`
+  и `PRODUCT_DAILY_PREPARATION_CONCURRENCY` в `shared/production.env`.
+
 Серверное окружение ОкоAI на Cloud.ru. Репозиторий хранит Compose, Gateway,
 выбранные версии образов и код развёртывания. Приложения собираются в своих
 репозиториях; сервер получает готовые образы из GHCR и ничего не собирает.

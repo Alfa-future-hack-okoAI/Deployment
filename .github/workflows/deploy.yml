@@ -2,10 +2,10 @@ name: Validate and deploy
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main-final]
   push:
-    branches: [main]
-    paths: [images/**, compose.yaml, gateway/**, scripts/**, .github/workflows/deploy.yml]
+    branches: [main-final]
+    paths: [images/**, compose.yaml, gateway/**, scripts/**, tests/**, .github/workflows/deploy.yml]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Validate deployment scripts and configuration
         run: |
@@ -35,12 +35,16 @@ jobs:
           bash -n scripts/deploy.sh
           python3 scripts/init_secrets.py "$RUNNER_TEMP/okoai-check"
           python3 scripts/configure_ml.py "$RUNNER_TEMP/okoai-check"
+          python3 scripts/configure_insight.py "$RUNNER_TEMP/okoai-check"
           python3 scripts/validate_release.py . --example > /dev/null
           docker compose --env-file "$RUNNER_TEMP/okoai-check/shared/production.env" \
             --env-file images/account.env.example \
             --env-file images/business-impact.env.example \
             --env-file images/news-collector.env.example \
-            --env-file images/ml.env.example config --quiet
+            --env-file images/ml.env.example \
+            --env-file images/product.env.example \
+            --env-file images/api-gateway.env.example \
+            --env-file images/insight.env.example --profile product --profile ml config --quiet
           docker compose --env-file "$RUNNER_TEMP/okoai-check/shared/production.env" \
             --env-file images/account.env.example \
             --env-file images/business-impact.env.example \
@@ -50,19 +54,14 @@ jobs:
             caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - id: manifests
-        name: Check that all application images have been published
+        name: Check that all component revisions are selected
         run: |
-          if [[ -f images/account.env && -f images/business-impact.env && -f images/news-collector.env ]]; then
-            python3 scripts/validate_release.py . > /dev/null
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'ready=false' >> "$GITHUB_OUTPUT"
-            echo 'Waiting for the first publication from all three application repositories.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          selected="$(python3 scripts/validate_release.py . --selection)"
+          echo "ready=$selected" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: validate
-    if: github.event_name != 'pull_request' && needs.validate.outputs.ready == 'true'
+    if: github.ref == 'refs/heads/main-final' && needs.validate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 40
@@ -75,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Prepare release and SSH
         env:

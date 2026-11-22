@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DeploymentIsolationTests(unittest.TestCase):
-    def scenario(self, *, fail=False, changed_group="business-impact", first_ml=False, include_ml=True):
+    def scenario(self, *, fail=False, changed_group="business-impact", first_ml=False, include_ml=True,
+                 include_product=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -25,6 +26,8 @@ class DeploymentIsolationTests(unittest.TestCase):
             groups = ["account", "business-impact", "news-collector"]
             if include_ml and not (first_ml and directory == old):
                 groups.append("ml")
+            if include_product:
+                groups.extend(("insight", "api-gateway", "product"))
             for name in groups:
                 value = (ROOT / "images" / (name + ".env.example")).read_text().replace("0" * 64, "c" * 64).replace("0" * 40, "d" * 40)
                 if directory == new and name == changed_group:
@@ -97,6 +100,13 @@ if os.environ.get('FAIL_MIGRATION') and 'run' in sys.argv and 'bi-migrate' in sy
         root, old, new, result, calls = self.scenario(include_ml=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any("ml-prepare" in c or "/ops/check_ml_ready.py" in c for c in calls))
+
+    def test_product_release_restarts_only_product(self):
+        root, old, new, result, calls = self.scenario(changed_group="product", include_product=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c[-1] for c in calls if "stop" in c], ["product-web"])
+        self.assertFalse(any("migrate" in c[-1] for c in calls if "run" in c))
+        self.assertEqual((root / "current").resolve(), new)
 
 
 if __name__ == "__main__":

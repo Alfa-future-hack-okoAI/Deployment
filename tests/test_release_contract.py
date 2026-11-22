@@ -10,6 +10,21 @@ spec.loader.exec_module(release)
 
 
 class ManifestSecurityTests(unittest.TestCase):
+    def test_main_final_waits_for_all_component_revisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "images").mkdir()
+            for group in release.GROUPS:
+                self.assertFalse(release.validate_selection(root))
+                value = (ROOT / "images" / (group + ".env.example")).read_text()
+                (root / "images" / (group + ".env")).write_text(
+                    value.replace("0" * 64, "a" * 64).replace("0" * 40, "b" * 40),
+                )
+            self.assertTrue(release.validate_selection(root))
+            (root / "images/product.env").write_text("PRODUCT_COMMIT=main\n")
+            with self.assertRaises(ValueError):
+                release.validate_selection(root)
+
     def test_documentation_examples_cannot_be_deployed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

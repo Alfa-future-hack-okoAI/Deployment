@@ -1,4 +1,4 @@
-"""Проверка HTTP и обоих потребителей ML после запуска, без вызовов LLM."""
+"""Проверка HTTP и потребителей ML после запуска, без вызовов LLM."""
 import asyncio
 import json
 import os
@@ -14,14 +14,15 @@ async def check():
     if health["status"] != "ok":
         raise RuntimeError("HTTP is not ready")
     for env, queue in (("RABBITMQ_URL", "news.collected"),
-                       ("ACCOUNT_RABBITMQ_URL", "ml-service.company-ai-preparations")):
+                       ("ACCOUNT_RABBITMQ_URL", "ml-service.company-ai-preparations"),
+                       ("ACCOUNT_RABBITMQ_URL", "ml-service.daily-ai-preparations")):
         connection = await aio_pika.connect(os.environ[env], timeout=10)
         async with connection:
             channel = await connection.channel()
             queue_obj = await channel.declare_queue(queue, passive=True)
             if queue_obj.declaration_result.consumer_count < 1:
                 raise RuntimeError("ML consumer is not ready")
-    print("ML HTTP and both RabbitMQ consumers ready; LLM mode: " + health["llm_mode"])
+    print("ML HTTP and RabbitMQ consumers ready; LLM mode: " + health["llm_mode"])
 
 
 if __name__ == "__main__":
