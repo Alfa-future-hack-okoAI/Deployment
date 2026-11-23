@@ -145,11 +145,11 @@ Workflows, администраторские права и доступ к се
 В каждом сервисе:
 
 - Repository variable `DEPLOYMENT_APP_ID` — публичный ID App.
-- Environment `release`, допускающий только main; secret
+- Environment `release`, допускающий ветку `main-final`; secret
   `DEPLOYMENT_APP_PRIVATE_KEY` — ключ App, без копий в коде.
 - Job publish имеет packages:write для публикации своего образа через GITHUB_TOKEN.
 
-В Deployment environment `production`, допускающем только main:
+В Deployment environment `production-final`, допускающем только ветку `main-final`:
 
 - `DEPLOY_HOST` — адрес сервера;
 - `DEPLOY_SSH_KEY` — ключ удалённого пользователя deploy;
@@ -164,8 +164,8 @@ news-collector-service и ml-service в **Package settings → Manage Actions ac
 не выдано одному из выбранных пакетов. После выдачи Read повторите упавший job;
 повторная сборка приложений для этого не нужна.
 
-Ручное одобрение каждого релиза не требуется; main ограничивается политикой
-environment. До первого запуска environment/secrets и права GHCR должны быть готовы.
+Ручное одобрение каждого релиза не требуется. Политика environment допускает выкладку из `main-final`.
+До первого запуска environment/secrets и права GHCR должны быть готовы.
 SSH host key проверяется строго. Временный docker login на сервере удаляется
 после deploy. Личные PAT в workflow не используются.
 
