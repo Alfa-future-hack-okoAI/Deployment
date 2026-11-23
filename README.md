@@ -112,6 +112,7 @@ CI/CD ветки `main-final` развёртывает финальный сте
 ```
 
 На финальном сервере в `/home/deploy/okoai/runtime-final` лежат `compose.override.yaml` с конфигурацией стенда и `public-urls.env` с адресами Product, API и авторизации. Workflow передаёт этот каталог в `DEPLOY_RUNTIME_DIR`.
+Проверка готовности обращается к HTTPS на самом сервере с именами из `public-urls.env`.
 
 Создать секреты один раз от deploy:
 

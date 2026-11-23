@@ -130,7 +130,12 @@ with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(['curl',*sy
         self.assertTrue(compose)
         self.assertTrue(all(c[c.index("-f") + 1:c.index("-f") + 4] == [str(new / "compose.yaml"), "-f", override]
                             for c in compose))
-        urls = {c[-1] for c in calls if c[0] == "curl"}
+        probes = [c for c in calls if c[0] == "curl"]
+        destinations = {"final.example:443:127.0.0.1", "final-api.example:443:127.0.0.1",
+                        "final-auth.example:443:127.0.0.1"}
+        for probe in probes:
+            self.assertEqual({probe[i + 1] for i, arg in enumerate(probe) if arg == "--resolve"}, destinations)
+        urls = {c[-1] for c in probes}
         self.assertEqual(urls, {
             "https://final.example/profile",
             "https://final.example/api/account-service/auth/users?page_size=1",

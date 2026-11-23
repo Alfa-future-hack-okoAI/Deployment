@@ -36,11 +36,15 @@ if [[ -f "$release_dir/images/product.env" ]]; then
   done
 fi
 compose+=(-f "$release_dir/compose.yaml")
+health_curl=(--fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15)
 if [[ -n "${DEPLOY_RUNTIME_DIR:-}" ]]; then
   test -r "$DEPLOY_RUNTIME_DIR/compose.override.yaml"
   source "$DEPLOY_RUNTIME_DIR/public-urls.env"
   : "${DEMO_PUBLIC_URL:?Set DEMO_PUBLIC_URL}" "${API_PUBLIC_URL:?Set API_PUBLIC_URL}" "${AUTH_PUBLIC_URL:?Set AUTH_PUBLIC_URL}"
   compose+=(-f "$DEPLOY_RUNTIME_DIR/compose.override.yaml")
+  for public_url in "$DEMO_PUBLIC_URL" "$API_PUBLIC_URL" "$AUTH_PUBLIC_URL"; do
+    health_curl+=(--resolve "${public_url#https://}:443:127.0.0.1")
+  done
 else
   DEMO_PUBLIC_URL=https://demo.alfa-future-hack-okoai.ru
   API_PUBLIC_URL=https://api.alfa-future-hack-okoai.ru
@@ -165,18 +169,16 @@ for endpoint in \
   "$API_PUBLIC_URL/api/business-impact-service/ready" \
   "$API_PUBLIC_URL/api/news-collector-service/ready" \
   "$AUTH_PUBLIC_URL/realms/account-hack/.well-known/openid-configuration"; do
-  curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 "$endpoint" > /dev/null
+  curl "${health_curl[@]}" "$endpoint" > /dev/null
 done
 if [[ "$ml_enabled" == true ]]; then
   for resource in health docs openapi.json; do
-    curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 \
-      "$API_PUBLIC_URL/api/ml-service/$resource" > /dev/null
+    curl "${health_curl[@]}" "$API_PUBLIC_URL/api/ml-service/$resource" > /dev/null
   done
 fi
 if [[ "$integrated" == true ]]; then
   for resource in profile 'api/account-service/auth/users?page_size=1'; do
-    curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 \
-      "$DEMO_PUBLIC_URL/$resource" > /dev/null
+    curl "${health_curl[@]}" "$DEMO_PUBLIC_URL/$resource" > /dev/null
   done
 fi
 
