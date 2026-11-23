@@ -63,7 +63,7 @@ jobs:
     needs: validate
     if: github.ref == 'refs/heads/main-final' && needs.validate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
-    environment: production
+    environment: production-final
     timeout-minutes: 40
     permissions:
       contents: read
@@ -71,6 +71,7 @@ jobs:
     env:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_ROOT: /home/deploy/okoai
+      DEPLOY_RUNTIME_DIR: /home/deploy/okoai/runtime-final
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,7 +129,7 @@ jobs:
       - name: Apply selected images
         run: |
           ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
-            "DEPLOY_ROOT='$DEPLOY_ROOT' DOCKER_CONFIG='$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker' bash '$DEPLOY_ROOT/releases/$RELEASE_SHA/scripts/deploy.sh'"
+            "DEPLOY_ROOT='$DEPLOY_ROOT' DEPLOY_RUNTIME_DIR='$DEPLOY_RUNTIME_DIR' DOCKER_CONFIG='$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker' bash '$DEPLOY_ROOT/releases/$RELEASE_SHA/scripts/deploy.sh'"
       - name: Remove temporary registry and SSH credentials
         if: always()
         run: |
