@@ -111,8 +111,12 @@ CI/CD ветки `main-final` развёртывает финальный сте
   previous                  # предыдущий успешный релиз новой системы
 ```
 
-На финальном сервере в `/home/deploy/okoai/runtime-final` лежат `compose.override.yaml` с конфигурацией стенда и `public-urls.env` с адресами Product, API и авторизации. Workflow передаёт этот каталог в `DEPLOY_RUNTIME_DIR`.
-Проверка готовности обращается к HTTPS на самом сервере с именами из `public-urls.env`.
+Конфигурация финального стенда для `alfahack-okoai.ru` хранится в [runtime/final](runtime/final).
+`Caddyfile` задаёт HTTPS-маршруты и перенаправление с `www`, `compose.override.yaml` задаёт
+публичный адрес Keycloak и разрешённый origin, а `public-urls.env` содержит адреса для
+проверок готовности. При восстановлении стенда разместите эти три файла в
+`/home/deploy/okoai/runtime-final` с владельцем `deploy`. Workflow читает этот каталог через
+`DEPLOY_RUNTIME_DIR` и проверяет HTTPS на целевом сервере.
 
 Создать секреты один раз от deploy:
 

@@ -1,0 +1,35 @@
+x-final-auth: &final-auth
+  KEYCLOAK_PUBLIC_URL: https://auth.alfahack-okoai.ru
+services:
+  api-gateway:
+    environment:
+      CORS_ORIGINS: https://alfahack-okoai.ru
+  keycloak:
+    environment:
+      KC_HOSTNAME: https://auth.alfahack-okoai.ru
+  account-api:
+    environment: *final-auth
+  account-outbox:
+    environment: *final-auth
+  account-ai-results:
+    environment: *final-auth
+  account-daily:
+    environment: *final-auth
+  account-migrate:
+    environment: *final-auth
+  account-configure:
+    environment: *final-auth
+  bi-api:
+    environment: *final-auth
+  bi-ml-results:
+    environment: *final-auth
+  bi-migrate:
+    environment: *final-auth
+  gateway:
+    volumes: !override
+      - /home/deploy/okoai/runtime-final/Caddyfile:/etc/caddy/Caddyfile:ro
+      - final_caddy_data:/data
+      - final_caddy_config:/config
+volumes:
+  final_caddy_data:
+  final_caddy_config:
