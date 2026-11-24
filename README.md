@@ -71,8 +71,6 @@ BI уже обращается к ML по `http://ml:8090`. ML получает 
 | Swagger Account | https://api.alfa-future-hack-okoai.ru/api/account-service/docs |
 | Swagger BI | https://api.alfa-future-hack-okoai.ru/api/business-impact-service/docs |
 | Swagger News-Collector | https://api.alfa-future-hack-okoai.ru/api/news-collector-service/docs |
-| Swagger ML | https://api.alfa-future-hack-okoai.ru/api/ml-service/docs |
-| ML API | https://api.alfa-future-hack-okoai.ru/api/ml-service |
 | Account API | https://api.alfa-future-hack-okoai.ru/api/account-service |
 | BI API | https://api.alfa-future-hack-okoai.ru/api/business-impact-service/v1 |
 | News-Collector API | https://api.alfa-future-hack-okoai.ru/api/news-collector-service |
@@ -82,7 +80,7 @@ DNS api/auth должен указывать на сервер; входящие
 Корневой домен зарезервирован под будущий фронтенд.
 Account получает полный исходный путь; у BI и News-Collector Gateway удаляет
 соответственно `/api/business-impact-service` и `/api/news-collector-service`,
-а Uvicorn root_path обеспечивает корректный Swagger и адреса запросов из него. Для ML Gateway также удаляет `/api/ml-service`, а Uvicorn задаёт такой же root_path без изменения кода приложения.
+а Uvicorn root_path обеспечивает корректный Swagger и адреса запросов из него. ML доступен по `http://ml:8090` во внутренней сети Compose. Product читает ленту, сводку, карточки и результаты через `/api/business-impact-service/v1`, а чат и пересборку вызывает через `/api/insight-service/v1`. BI проверяет JWT и доступ к компании через Account. Для сохранённого результата BI дополнительно сверяет автора запроса. Insight использует эту же проверку перед вызовом ML.
 Список собранных исходных новостей доступен через
 `GET /api/news-collector-service/news?page=1&page_size=20`; это данные коллектора
 до обработки ML. Существующий GET /news не требует авторизации.
@@ -105,7 +103,7 @@ CI/CD ветки `main-final` развёртывает финальный сте
     ml.env                  # runtime ML, ключ LLM и два адреса RabbitMQ
     account-source/         # три исходных CSV выбранного набора Account
     account-generated/      # устойчивые демопароли/realm и обогащение
-  releases/<Deployment-SHA>/ # Compose, scripts, Gateway и выбранные images
+  releases/<Deployment-SHA>/ # Compose, scripts, Gateway, runtime и выбранные images
   state/                    # bootstrap marker и блокировка деплоя
   current                   # последний успешный релиз новой системы
   previous                  # предыдущий успешный релиз новой системы
@@ -114,9 +112,7 @@ CI/CD ветки `main-final` развёртывает финальный сте
 Конфигурация финального стенда для `alfahack-okoai.ru` хранится в [runtime/final](runtime/final).
 `Caddyfile` задаёт HTTPS-маршруты и перенаправление с `www`, `compose.override.yaml` задаёт
 публичный адрес Keycloak и разрешённый origin, а `public-urls.env` содержит адреса для
-проверок готовности. При восстановлении стенда разместите эти три файла в
-`/home/deploy/okoai/runtime-final` с владельцем `deploy`. Workflow читает этот каталог через
-`DEPLOY_RUNTIME_DIR` и проверяет HTTPS на целевом сервере.
+проверок готовности. Workflow загружает этот каталог вместе с релизом и передаёт его путь через `DEPLOY_RUNTIME_DIR`.
 
 Создать секреты один раз от deploy:
 
@@ -227,7 +223,7 @@ python3 scripts/validate_release.py . --example
 5. При обновлении только `images/ml.env` другие приложения и инфраструктура не перезапускаются. Сначала скачивается новый образ, затем ML останавливается с таймаутом 240 секунд; offline-задача `ml-prepare` сохраняет согласованные резервные копии существующих SQLite и проверяет их целостность. Далее запускается единственный non-root процесс ML.
 6. `ml-prepare` копирует два CSV организаторов и `companies_names.csv` из серверного набора Account в `ml_data`. Пароли пользователей и Keycloak realm в ML не копируются. Runtime видит набор только для чтения. Основной источник контекста компании — события Account; CSV — запасной источник согласно коду ML.
 7. На пустом `ml_state` сам ML распаковывает штатный `snapshot/` из своего образа. Последующие деплои сохраняют состояние и не заменяют его снапшотом. Резервные копии перед обновлением: `/state/backups/<новый-ML-COMMIT>/` внутри volume.
-8. Readiness после запуска проверяет `/health` и наличие потребителя в каждой входной очереди. Gateway дополнительно проверяется по `/api/ml-service/health`, `/docs`, `/openapi.json`. Эти проверки не вызывают LLM.
+8. Readiness после запуска проверяет `/health` и наличие потребителя в каждой входной очереди. Проверки ML выполняются внутри контейнера и не вызывают LLM.
 
 Текущий публичный ML API и Swagger открыты **без JWT и отдельного пароля** по согласованному решению для стенда. Проверка JWT остаётся в Account и BI; ML самостоятельно не проверяет доступ к компании. До появления `images/ml.env` маршрут ML может возвращать 502, поскольку upstream ещё не запущен.
 

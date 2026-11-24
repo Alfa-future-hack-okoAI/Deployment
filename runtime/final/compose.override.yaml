@@ -27,7 +27,7 @@ services:
     environment: *final-auth
   gateway:
     volumes: !override
-      - /home/deploy/okoai/runtime-final/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./runtime/final/Caddyfile:/etc/caddy/Caddyfile:ro
       - final_caddy_data:/data
       - final_caddy_config:/config
 volumes:

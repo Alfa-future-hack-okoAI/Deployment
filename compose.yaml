@@ -280,7 +280,7 @@ services:
         required: false
     environment:
       AI_DAILY_PREPARATION_CONCURRENCY: ${PRODUCT_DAILY_PREPARATION_CONCURRENCY:-8}
-    command: [uvicorn, 'alfa_ml.api:app', --host, 0.0.0.0, --port, '8090', --workers, '1', --root-path, /api/ml-service, --timeout-graceful-shutdown, '210']
+    command: [uvicorn, 'alfa_ml.api:app', --host, 0.0.0.0, --port, '8090', --workers, '1', --timeout-graceful-shutdown, '210']
     volumes:
       - ml_state:/state
       - ml_data:/data:ro
