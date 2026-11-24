@@ -5,7 +5,7 @@ on:
     branches: [main-final]
   push:
     branches: [main-final]
-    paths: [images/**, compose.yaml, gateway/**, scripts/**, tests/**, .github/workflows/deploy.yml]
+    paths: [images/**, compose.yaml, gateway/**, runtime/**, scripts/**, tests/**, .github/workflows/deploy.yml]
   workflow_dispatch:
 
 permissions:
@@ -50,9 +50,11 @@ jobs:
             --env-file images/business-impact.env.example \
             --env-file images/news-collector.env.example \
             --env-file images/ml.env.example pull account-db rabbitmq keycloak gateway
-          docker run --rm -v "$PWD/gateway/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          for config in gateway/Caddyfile runtime/final/Caddyfile; do
+            docker run --rm -v "$PWD/$config:/etc/caddy/Caddyfile:ro" \
+              caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f \
+              caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          done
       - id: manifests
         name: Check that all component revisions are selected
         run: |
@@ -71,7 +73,6 @@ jobs:
     env:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_ROOT: /home/deploy/okoai
-      DEPLOY_RUNTIME_DIR: /home/deploy/okoai/runtime-final
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,7 +117,7 @@ jobs:
             [[ "$attempt" != 3 ]] || exit 1
             sleep 3
           done
-          tar --exclude=__pycache__ --exclude='*.pyc' -czf - compose.yaml gateway scripts images |
+          tar --exclude=__pycache__ --exclude='*.pyc' -czf - compose.yaml gateway scripts images runtime |
             ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
               "umask 077; tar --extract --gzip --same-permissions --no-same-owner --file - --directory '$DEPLOY_ROOT/releases/$RELEASE_SHA'"
       - name: Authorize image download for this deployment
@@ -129,7 +130,7 @@ jobs:
       - name: Apply selected images
         run: |
           ssh -T -F "$RUNNER_TEMP/deploy-ssh/config" target \
-            "DEPLOY_ROOT='$DEPLOY_ROOT' DEPLOY_RUNTIME_DIR='$DEPLOY_RUNTIME_DIR' DOCKER_CONFIG='$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker' bash '$DEPLOY_ROOT/releases/$RELEASE_SHA/scripts/deploy.sh'"
+            "DEPLOY_ROOT='$DEPLOY_ROOT' DEPLOY_RUNTIME_DIR='$DEPLOY_ROOT/releases/$RELEASE_SHA/runtime/final' DOCKER_CONFIG='$DEPLOY_ROOT/releases/$RELEASE_SHA/.docker' bash '$DEPLOY_ROOT/releases/$RELEASE_SHA/scripts/deploy.sh'"
       - name: Remove temporary registry and SSH credentials
         if: always()
         run: |

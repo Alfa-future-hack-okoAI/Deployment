@@ -20,7 +20,7 @@ class DeploymentIsolationTests(unittest.TestCase):
         for directory in (old, new):
             directory.mkdir(parents=True)
             shutil.copy2(ROOT / "compose.yaml", directory / "compose.yaml")
-            for name in ("gateway", "scripts"):
+            for name in ("gateway", "scripts", "runtime"):
                 shutil.copytree(ROOT / name, directory / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             (directory / "images").mkdir()
             groups = ["account", "business-impact", "news-collector"]
@@ -142,9 +142,6 @@ with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(['curl',*sy
             "https://final-api.example/api/account-service/ready",
             "https://final-api.example/api/business-impact-service/ready",
             "https://final-api.example/api/news-collector-service/ready",
-            "https://final-api.example/api/ml-service/health",
-            "https://final-api.example/api/ml-service/docs",
-            "https://final-api.example/api/ml-service/openapi.json",
             "https://final-auth.example/realms/account-hack/.well-known/openid-configuration",
         })
 

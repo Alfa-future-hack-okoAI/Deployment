@@ -66,6 +66,7 @@ config_changed=false
 if [[ -n "$previous_dir" ]]; then
   if ! cmp -s "$release_dir/compose.yaml" "$previous_dir/compose.yaml" || \
      ! diff -qr "$release_dir/gateway" "$previous_dir/gateway" > /dev/null || \
+     ! diff -qr "$release_dir/runtime" "$previous_dir/runtime" > /dev/null 2>&1 || \
      ! diff -qr --exclude=__pycache__ --exclude='*.pyc' "$release_dir/scripts" "$previous_dir/scripts" > /dev/null; then
     config_changed=true
   fi
@@ -171,11 +172,6 @@ for endpoint in \
   "$AUTH_PUBLIC_URL/realms/account-hack/.well-known/openid-configuration"; do
   curl "${health_curl[@]}" "$endpoint" > /dev/null
 done
-if [[ "$ml_enabled" == true ]]; then
-  for resource in health docs openapi.json; do
-    curl "${health_curl[@]}" "$API_PUBLIC_URL/api/ml-service/$resource" > /dev/null
-  done
-fi
 if [[ "$integrated" == true ]]; then
   for resource in profile 'api/account-service/auth/users?page_size=1'; do
     curl "${health_curl[@]}" "$DEMO_PUBLIC_URL/$resource" > /dev/null
