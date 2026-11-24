@@ -142,6 +142,9 @@ with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(['curl',*sy
             "https://final-api.example/api/account-service/ready",
             "https://final-api.example/api/business-impact-service/ready",
             "https://final-api.example/api/news-collector-service/ready",
+            "https://final-api.example/api/ml-service/health",
+            "https://final-api.example/api/ml-service/docs",
+            "https://final-api.example/api/ml-service/openapi.json",
             "https://final-auth.example/realms/account-hack/.well-known/openid-configuration",
         })
 
