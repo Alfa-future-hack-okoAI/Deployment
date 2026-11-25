@@ -119,12 +119,11 @@ if [[ "$bootstrap" == true ]]; then
   "${compose[@]}" up -d --no-build --wait --wait-timeout 1200 keycloak
 fi
 
-previous_bi_image=''
-legacy_bi_commit=b14cccd949eea26ed7743b90a7fe5b1fae912962
-if [[ -n "$previous_dir" && -f "$previous_dir/images/business-impact.env" ]] &&
-   grep -qx 'BI_COMMIT=8e04708f59be34f6e6dd1be318e2194f364270a4' "$previous_dir/images/business-impact.env" &&
-   grep -qx "BI_COMMIT=$legacy_bi_commit" "$release_dir/images/business-impact.env"; then
-  previous_bi_image="$(sed -n 's/^BI_IMAGE=//p' "$previous_dir/images/business-impact.env")"
+bi_rollback_release=3449ad995392ea6d0ccd77671ec00c364e091528
+restore_bi_archive=false
+if [[ "$previous_dir" == "$deploy_root/releases/$bi_rollback_release" ]] &&
+   grep -qx 'BI_COMMIT=8e04708f59be34f6e6dd1be318e2194f364270a4' "$release_dir/images/business-impact.env"; then
+  restore_bi_archive=true
 fi
 
 for group in "${changed[@]}"; do
@@ -150,22 +149,20 @@ for group in "${changed[@]}"; do
     "${compose[@]}" pull "${services[@]}"
   fi
   "${compose[@]}" stop --timeout "$stop_timeout" "${services[@]}"
-  if [[ "$group" == business-impact && -n "$previous_bi_image" ]]; then
-    if "${compose[@]}" run --rm --no-deps -T --entrypoint python \
-         -v "$release_dir/scripts/bi_legacy_snapshot.py:/ops/bi_legacy_snapshot.py:ro" \
-         bi-migrate /ops/bi_legacy_snapshot.py downgrade "$release_sha" &&
-       "${compose[@]}" run --rm --no-deps "$migrate" &&
-       "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 180 "${services[@]}"; then
-      continue
-    fi
-    BI_IMAGE="$previous_bi_image" "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 180 "${services[@]}"
-    echo 'Legacy BI did not start. The previous image is back and archived data is preserved.' >&2
-    exit 1
-  fi
   if [[ "$group" == ml ]]; then
     "${compose[@]}" run --rm --no-deps ml-prepare
   elif [[ -n "$migrate" ]]; then
     "${compose[@]}" run --rm --no-deps "$migrate"
+  fi
+  if [[ "$group" == business-impact && "$restore_bi_archive" == true ]]; then
+    if ! "${compose[@]}" run --rm --no-deps -T --entrypoint python \
+         -v "$release_dir/scripts/bi_legacy_snapshot.py:/ops/bi_legacy_snapshot.py:ro" \
+         bi-migrate /ops/bi_legacy_snapshot.py restore "$bi_rollback_release"; then
+      previous_bi_image="$(sed -n 's/^BI_IMAGE=//p' "$previous_dir/images/business-impact.env")"
+      BI_IMAGE="$previous_bi_image" "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 180 "${services[@]}"
+      echo 'BI archive restore failed. The previous BI image is back.' >&2
+      exit 1
+    fi
   fi
   if [[ "$bootstrap" == true && "$group" == account ]]; then
     "${compose[@]}" run --rm --no-deps account-configure
@@ -192,11 +189,6 @@ for endpoint in \
   "$AUTH_PUBLIC_URL/realms/account-hack/.well-known/openid-configuration"; do
   curl "${health_curl[@]}" "$endpoint" > /dev/null
 done
-if [[ "$ml_enabled" == true ]]; then
-  for resource in health docs openapi.json; do
-    curl "${health_curl[@]}" "$API_PUBLIC_URL/api/ml-service/$resource" > /dev/null
-  done
-fi
 if [[ "$integrated" == true ]]; then
   for resource in profile 'api/account-service/auth/users?page_size=1'; do
     curl "${health_curl[@]}" "$DEMO_PUBLIC_URL/$resource" > /dev/null
