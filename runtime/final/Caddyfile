@@ -48,14 +48,6 @@ api.alfahack-okoai.ru {
 				header_up -X-Role
 			}
 		}
-		# Открытый доступ ML без JWT согласован для текущего стенда.
-		handle_path /api/ml-service/* {
-			reverse_proxy ml:8090 {
-				header_up -X-Service-Key
-				header_up -X-User-ID
-				header_up -X-Role
-			}
-		}
 		handle {
 			respond "Маршрут не найден" 404
 		}

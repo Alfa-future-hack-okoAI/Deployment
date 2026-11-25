@@ -11,11 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class DeploymentIsolationTests(unittest.TestCase):
     def scenario(self, *, fail=False, changed_group="business-impact", first_ml=False, include_ml=True,
-                 include_product=False, runtime_override=False):
+                 include_product=False, runtime_override=False, restore_bi_archive=False, fail_restore=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
-        old = root / "releases" / ("a" * 40)
+        rollback_sha = "3449ad995392ea6d0ccd77671ec00c364e091528"
+        old = root / "releases" / (rollback_sha if restore_bi_archive else "a" * 40)
         new = root / "releases" / ("b" * 40)
         for directory in (old, new):
             directory.mkdir(parents=True)
@@ -32,6 +33,8 @@ class DeploymentIsolationTests(unittest.TestCase):
                 value = (ROOT / "images" / (name + ".env.example")).read_text().replace("0" * 64, "c" * 64).replace("0" * 40, "d" * 40)
                 if directory == new and name == changed_group:
                     value = value.replace("c" * 64, "e" * 64).replace("d" * 40, "f" * 40)
+                    if restore_bi_archive and name == "business-impact":
+                        value = value.replace("f" * 40, "8e04708f59be34f6e6dd1be318e2194f364270a4")
                 (directory / "images" / (name + ".env")).write_text(value)
         (root / "state").mkdir()
         (root / "state/bootstrap.ready").touch()
@@ -45,6 +48,7 @@ class DeploymentIsolationTests(unittest.TestCase):
 import json,os,sys
 with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(sys.argv[1:])+'\\n')
 if os.environ.get('FAIL_MIGRATION') and 'run' in sys.argv and 'bi-migrate' in sys.argv:sys.exit(9)
+if os.environ.get('FAIL_RESTORE') and '/ops/bi_legacy_snapshot.py' in sys.argv:sys.exit(10)
 """)
         (stubs / "curl").write_text("""#!/usr/bin/env python3
 import json,os,sys
@@ -69,6 +73,8 @@ with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(['curl',*sy
             env["DEPLOY_RUNTIME_DIR"] = str(runtime)
         if fail:
             env["FAIL_MIGRATION"] = "1"
+        if fail_restore:
+            env["FAIL_RESTORE"] = "1"
         result = subprocess.run(["bash", str(new / "scripts/deploy.sh")], env=env, capture_output=True, text=True)
         self.assertTrue(log.exists(), result.stderr)
         calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -91,6 +97,24 @@ with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(['curl',*sy
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((root / "current").resolve(), old)
         self.assertFalse(any("up" in call for call in calls))
+
+    def test_redeploy_restores_bi_archive_between_migration_and_start(self):
+        root, old, new, result, calls = self.scenario(restore_bi_archive=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        migration = next(index for index, call in enumerate(calls) if "run" in call and call[-1] == "bi-migrate")
+        restore = next(index for index, call in enumerate(calls) if "/ops/bi_legacy_snapshot.py" in call)
+        start = next(index for index, call in enumerate(calls) if "up" in call and "bi-api" in call)
+        self.assertLess(migration, restore)
+        self.assertLess(restore, start)
+        self.assertEqual(calls[restore][-2:], ["restore", old.name])
+        self.assertEqual((root / "current").resolve(), new)
+
+    def test_failed_bi_restore_brings_bi_back_without_marking_release_successful(self):
+        root, old, _, result, calls = self.scenario(restore_bi_archive=True, fail_restore=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("The previous BI image is back", result.stderr)
+        self.assertTrue(any("up" in call and "bi-api" in call for call in calls))
+        self.assertEqual((root / "current").resolve(), old)
 
     def test_ml_release_does_not_restart_other_apps_and_backs_up_before_start(self):
         root, old, new, result, calls = self.scenario(changed_group="ml")
@@ -142,9 +166,6 @@ with open(os.environ['DEPLOY_TEST_LOG'],'a') as f:f.write(json.dumps(['curl',*sy
             "https://final-api.example/api/account-service/ready",
             "https://final-api.example/api/business-impact-service/ready",
             "https://final-api.example/api/news-collector-service/ready",
-            "https://final-api.example/api/ml-service/health",
-            "https://final-api.example/api/ml-service/docs",
-            "https://final-api.example/api/ml-service/openapi.json",
             "https://final-auth.example/realms/account-hack/.well-known/openid-configuration",
         })
 
