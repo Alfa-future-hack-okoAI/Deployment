@@ -83,7 +83,7 @@ dev.alfahack-okoai.ru {
 		Cache-Control "no-store"
 		-Server
 	}
-	# Сборка product, ветка final-alfa-integration, b192fd3: главная Альфа-Бизнеса /alfa/index.html и виджет-сторис.
+	# Сборка product, ветка claude/alfa-stories, cfca3e2: главная Альфа-Бизнеса /alfa/index.html и виджет-сторис.
 	# Файлы лежат в runtime/final/dev-site и приезжают на сервер с релизом Deployment.
 	root * /srv/okoai-dev
 	route {
