@@ -83,8 +83,9 @@ dev.alfahack-okoai.ru {
 		Cache-Control "no-store"
 		-Server
 	}
-	# Built from release/ml-final-integration at 35e924fceccff3c53b463586eff7375a0859acea.
-	root * /data/okoai-dev/35e924fceccff3c53b463586eff7375a0859acea
+	# Сборка product, ветка final-alfa-integration, b192fd3: главная Альфа-Бизнеса /alfa/index.html и виджет-сторис.
+	# Файлы лежат в runtime/final/dev-site и приезжают на сервер с релизом Deployment.
+	root * /srv/okoai-dev
 	route {
 		@api path /api /api/*
 		reverse_proxy @api api-gateway:8088

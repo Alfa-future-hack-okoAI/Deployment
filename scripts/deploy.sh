@@ -182,6 +182,16 @@ if [[ "$apply_infra" == true ]]; then
   "${compose[@]}" up -d --no-deps --no-build --force-recreate gateway
 fi
 
+# Время жизни сессии. Realm импортируется только при первом запуске Keycloak, поэтому значения из
+# Account-Service/src/fixtures/prepare.py на работающем стенде ставятся здесь, при каждой выкладке, без перезапуска.
+# Умолчание Keycloak — 30 минут бездействия: после них пользователь молча оказывался на экране входа.
+if ! "${compose[@]}" exec -T keycloak bash -c '
+  /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master \
+    --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null &&
+  /opt/keycloak/bin/kcadm.sh update realms/account-hack -s ssoSessionIdleTimeout=604800 -s ssoSessionMaxLifespan=2592000'; then
+  printf 'WARNING: Keycloak session lifetime was not updated\n' >&2
+fi
+
 for endpoint in \
   "$API_PUBLIC_URL/api/account-service/ready" \
   "$API_PUBLIC_URL/api/business-impact-service/ready" \
