@@ -28,6 +28,7 @@ services:
   gateway:
     volumes: !override
       - ./runtime/final/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./runtime/final/dev-site:/srv/okoai-dev:ro
       - final_caddy_data:/data
       - final_caddy_config:/config
 volumes:
