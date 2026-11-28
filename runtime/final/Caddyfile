@@ -69,6 +69,11 @@ auth.alfahack-okoai.ru {
 alfahack-okoai.ru {
 	encode zstd gzip
 	header -Server
+	header X-Robots-Tag "noindex"
+	respond /robots.txt <<ROBOTS
+		User-agent: *
+		Disallow:
+		ROBOTS
 	reverse_proxy product-web:80
 }
 
