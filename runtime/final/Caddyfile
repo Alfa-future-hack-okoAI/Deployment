@@ -87,6 +87,9 @@ dev.alfahack-okoai.ru {
 	# Файлы лежат в runtime/final/dev-site и приезжают на сервер с релизом Deployment.
 	root * /srv/okoai-dev
 	route {
+		# Корень dev — точка входа: главная Альфа-Бизнеса с виджетом «Альфа Око»
+		redir / /alfa/index.html 302
+
 		@api path /api /api/*
 		reverse_proxy @api api-gateway:8088
 
