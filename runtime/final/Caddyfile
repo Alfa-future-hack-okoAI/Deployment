@@ -88,7 +88,7 @@ dev.alfahack-okoai.ru {
 		Cache-Control "no-store"
 		-Server
 	}
-	# DEV frontend builds: frontend 95e804ce2db063091fa26f0e95fc6479b52f0b3f; product 6c692ffbc442f7b8c5cba7cb31d14f28a9941a1c; VITE_ALFA_SPLIT_FRONTEND=true.
+	# DEV frontend builds: frontend 56785cf4b4022e3333b5384dad3da9796b2d4af2; product 6c692ffbc442f7b8c5cba7cb31d14f28a9941a1c; VITE_ALFA_SPLIT_FRONTEND=true.
 	# Файлы лежат в runtime/final/dev-site и приезжают на сервер с релизом Deployment.
 	root * /srv/okoai-dev
 	route {
