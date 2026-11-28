@@ -75,3 +75,15 @@ alfahack-okoai.ru {
 www.alfahack-okoai.ru {
 	redir https://alfahack-okoai.ru{uri} 308
 }
+
+dev.alfahack-okoai.ru {
+	header {
+		Content-Type "text/html; charset=utf-8"
+		X-Robots-Tag "noindex, nofollow"
+		Cache-Control "no-store"
+		-Server
+	}
+	@api path /api /api/*
+	respond @api "Not Found" 404
+	respond "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex,nofollow\"><title>Око AI — DEV</title></head><body style=\"margin:0; min-height:100svh; display:grid; place-items:center; background:#f6f7fb; color:#182033; font:16px/1.5 system-ui,sans-serif\"><main style=\"box-sizing:border-box; width:min(100%, 38rem); padding:clamp(1.5rem, 6vw, 4rem); margin:1rem; background:#fff; border-radius:1.25rem; box-shadow:0 1rem 3rem #18203314\"><h1 style=\"margin:0 0 1rem; font-size:clamp(2rem, 7vw, 3rem)\">Око AI — DEV</h1><p style=\"margin:0; color:#536078\">Версия для разработки ещё не подключена</p></main></body></html>" 200
+}
