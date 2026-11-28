@@ -87,7 +87,7 @@ dev.alfahack-okoai.ru {
 	root * /data/okoai-dev/35e924fceccff3c53b463586eff7375a0859acea
 	route {
 		@api path /api /api/*
-		respond @api "Not Found" 404
+		reverse_proxy @api api-gateway:8088
 
 		@assets path /assets /assets/*
 		handle @assets {
