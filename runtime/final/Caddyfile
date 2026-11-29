@@ -88,7 +88,7 @@ dev.alfahack-okoai.ru {
 		Cache-Control "no-store"
 		-Server
 	}
-	# DEV frontend builds: frontend f4f27d7c830c231c1bd78f1d982e248b7a40a859; product 871da5f5bb8d29be35ad7579c62de782198b911c; VITE_ALFA_SPLIT_FRONTEND=true.
+	# DEV frontend builds: frontend e61d87132c4073e23aca1654724ffb08f38ad0ce; product a3f61ad057f2783aa6e46b55181c5038fb4d0430; VITE_ALFA_SPLIT_FRONTEND=true.
 	# Файлы лежат в runtime/final/dev-site и приезжают на сервер с релизом Deployment.
 	root * /srv/okoai-dev
 	route {
@@ -98,8 +98,18 @@ dev.alfahack-okoai.ru {
 		@insightService path /api/insight-service /api/insight-service/*
 		reverse_proxy @insightService api-gateway-dev:8088
 
+		@accountDev path_regexp accountDev ^(/api/account-service/openapi[.]json|/api/account-service/users/me/contacts(/import|/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|/api/account-service/companies/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-preparations(/current)?)$
+		reverse_proxy @accountDev account-api-dev:8000 {
+			header_up -X-Service-Key
+			header_up -X-User-ID
+			header_up -X-Role
+		}
+
 		@api path /api /api/*
 		reverse_proxy @api api-gateway:8088
+
+		@alfaProfile path /alfa/product-profile /alfa/product-profile/
+		rewrite @alfaProfile /alfa/product-shell.html
 
 		@alfaConnect path /alfa/connect /alfa/connect/
 		rewrite @alfaConnect /alfa/product-shell.html
