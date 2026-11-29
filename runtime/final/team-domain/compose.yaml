@@ -1,0 +1,136 @@
+name: okoai-team-domain
+
+services:
+  keycloak-team:
+    image: ${TEAM_KEYCLOAK_IMAGE:?Set TEAM_KEYCLOAK_IMAGE to the existing Keycloak image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_DOMAIN_ENV_DIR:?Set TEAM_DOMAIN_ENV_DIR}/keycloak.env
+        format: raw
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_HOSTNAME: https://auth.team-okoai.ru
+      KC_PROXY_HEADERS: xforwarded
+    command: [start]
+    init: true
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [keycloak-team]
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - "{ printf 'HEAD /health/ready HTTP/1.0\r\n\r\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/127.0.0.1/9000"
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 90
+
+  account-api-team:
+    image: ${TEAM_ACCOUNT_IMAGE:?Set TEAM_ACCOUNT_IMAGE to the existing Account image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_DOMAIN_ENV_DIR:?Set TEAM_DOMAIN_ENV_DIR}/account.env
+        format: raw
+    environment:
+      KEYCLOAK_URL: http://keycloak-team:8080
+      KEYCLOAK_PUBLIC_URL: https://auth.team-okoai.ru
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 35s
+    networks:
+      backend:
+        aliases: [account-api-team]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/account-service/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  bi-api-team:
+    image: ${TEAM_BI_IMAGE:?Set TEAM_BI_IMAGE to the existing BI image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_DOMAIN_ENV_DIR:?Set TEAM_DOMAIN_ENV_DIR}/bi.env
+        format: raw
+    environment:
+      POLISH_PRESENTATION: "true"
+      KEYCLOAK_URL: http://keycloak-team:8080
+      KEYCLOAK_PUBLIC_URL: https://auth.team-okoai.ru
+      ACCOUNT_BASE_URL: http://account-api-team:8000/api/account-service
+    command: [uvicorn, 'src.main:app', --host, 0.0.0.0, --port, '8000', --root-path, /api/business-impact-service]
+    init: true
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [bi-api-team]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  insight-team:
+    image: ${TEAM_INSIGHT_IMAGE:?Set TEAM_INSIGHT_IMAGE to the existing Insight image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_DOMAIN_ENV_DIR:?Set TEAM_DOMAIN_ENV_DIR}/insight.env
+        format: raw
+    environment:
+      LISTEN_ADDR: :8082
+      BI_URL: http://bi-api-team:8000
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [insight-team]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8082/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  api-gateway-team:
+    image: ${TEAM_GATEWAY_IMAGE:?Set TEAM_GATEWAY_IMAGE to the existing Gateway image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_DOMAIN_ENV_DIR:?Set TEAM_DOMAIN_ENV_DIR}/gateway.env
+        format: raw
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8088
+      ACCOUNT_URL: http://account-api-team:8000
+      BUSINESS_IMPACT_URL: http://bi-api-team:8000
+      INSIGHT_URL: http://insight-team:8082
+      CORS_ORIGINS: https://team-okoai.ru
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [api-gateway-team]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8088/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+networks:
+  backend:
+    external: true
+    name: okoai-backend

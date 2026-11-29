@@ -1,0 +1,30 @@
+name: okoai-account-dev
+
+services:
+  account-api-dev:
+    image: ghcr.io/alfa-future-hack-okoai/account-service@sha256:d95b5b7ae5f437a75ffe9974f1a0d184e938eea325d1292650974d742b2c94ec
+    platform: linux/amd64
+    env_file: /home/deploy/okoai/shared/account.env
+    environment:
+      KEYCLOAK_PUBLIC_URL: https://auth.alfahack-okoai.ru
+    volumes:
+      - ${ACCOUNT_DEV_SOURCE_DIR:?Set ACCOUNT_DEV_SOURCE_DIR}:/app/src:ro
+    labels:
+      com.okoai.account-dev.commit: ${ACCOUNT_DEV_COMMIT:?Set ACCOUNT_DEV_COMMIT}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks: [backend]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/account-service/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+networks:
+  backend:
+    external: true
+    name: okoai-backend

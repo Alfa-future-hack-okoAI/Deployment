@@ -1,0 +1,146 @@
+name: okoai-team-promotion
+
+services:
+  account-api-team-dev:
+    image: ${TEAM_PROMOTION_ACCOUNT_IMAGE:?Set TEAM_PROMOTION_ACCOUNT_IMAGE to the active DEV Account image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_PROMOTION_ENV_DIR:?Set TEAM_PROMOTION_ENV_DIR}/account.env
+        format: raw
+    environment:
+      KEYCLOAK_URL: http://keycloak-team:8080
+      KEYCLOAK_PUBLIC_URL: https://auth.team-okoai.ru
+    volumes:
+      - type: bind
+        source: ${TEAM_PROMOTION_ACCOUNT_SRC:?Set TEAM_PROMOTION_ACCOUNT_SRC to the copied active DEV source}
+        target: /app/src
+        read_only: true
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 35s
+    networks:
+      backend:
+        aliases: [account-api-team-dev]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/account-service/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  bi-api-team-dev:
+    image: ${TEAM_PROMOTION_BI_IMAGE:?Set TEAM_PROMOTION_BI_IMAGE to the active DEV BI image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_PROMOTION_ENV_DIR:?Set TEAM_PROMOTION_ENV_DIR}/bi.env
+        format: raw
+    environment:
+      POLISH_PRESENTATION: "true"
+      KEYCLOAK_URL: http://keycloak-team:8080
+      KEYCLOAK_PUBLIC_URL: https://auth.team-okoai.ru
+      ACCOUNT_BASE_URL: http://account-api-team:8000/api/account-service
+    command: [uvicorn, 'src.main:app', --host, 0.0.0.0, --port, '8000', --root-path, /api/business-impact-service]
+    volumes:
+      - type: bind
+        source: ${TEAM_PROMOTION_BI_SRC:?Set TEAM_PROMOTION_BI_SRC to the copied active DEV source}
+        target: /app/src
+        read_only: true
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [bi-api-team-dev]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  insight-team-dev:
+    image: ${TEAM_PROMOTION_INSIGHT_IMAGE:?Set TEAM_PROMOTION_INSIGHT_IMAGE to the active DEV Insight image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_PROMOTION_ENV_DIR:?Set TEAM_PROMOTION_ENV_DIR}/insight.env
+        format: raw
+    environment:
+      LISTEN_ADDR: :8082
+      BI_URL: http://bi-api-team-dev:8000
+    volumes:
+      - type: bind
+        source: ${TEAM_PROMOTION_INSIGHT_BIN:?Set TEAM_PROMOTION_INSIGHT_BIN to the copied active DEV binary}
+        target: /app/insight
+        read_only: true
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [insight-team-dev]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8082/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  api-gateway-team-dev:
+    image: ${TEAM_PROMOTION_GATEWAY_IMAGE:?Set TEAM_PROMOTION_GATEWAY_IMAGE to the active DEV Gateway image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TEAM_PROMOTION_ENV_DIR:?Set TEAM_PROMOTION_ENV_DIR}/gateway.env
+        format: raw
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8088
+      ACCOUNT_URL: http://account-api-team:8000
+      BUSINESS_IMPACT_URL: http://bi-api-team:8000
+      INSIGHT_URL: http://insight-team-dev:8082
+      CORS_ORIGINS: https://team-okoai.ru
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [api-gateway-team-dev]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8088/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  web-team-dev:
+    image: ${TEAM_PROMOTION_WEB_IMAGE:?Set TEAM_PROMOTION_WEB_IMAGE to the existing product-web image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    environment:
+      GATEWAY_API_URL: http://api-gateway-team:8088
+    volumes:
+      - type: bind
+        source: ${TEAM_PROMOTION_SITE_DIR:?Set TEAM_PROMOTION_SITE_DIR to the copied active DEV site snapshot}
+        target: /usr/share/nginx/html
+        read_only: true
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [web-team-dev]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1/login']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+networks:
+  backend:
+    external: true
+    name: okoai-backend
