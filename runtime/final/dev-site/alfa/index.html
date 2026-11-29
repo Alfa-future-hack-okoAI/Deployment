@@ -5,13 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f0f1f3">
     <title>Альфа-Бизнес — обзор</title>
+    <link rel="preload" as="image" href="/alfa/dashboard.png" fetchpriority="high">
+    <style>body{background:#f0f1f3;margin:0}.alfa-entry__loading{text-align:center;color:#575b66;font:1rem Arial,sans-serif;display:none;position:absolute;inset:2rem 1rem auto}.alfa-entry[data-loading]:has(#alfa-dashboard:empty,.alfa-entry__image)>.alfa-entry__loading{display:block}.alfa-entry[data-loading] #alfa-dashboard:has(.alfa-entry__image){visibility:hidden}</style>
     <script type="module" crossorigin src="/assets/index-DoJfvUXs.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/timelineService-C0ldBjuX.js">
     <link rel="stylesheet" crossorigin href="/assets/index-CnHYVjo0.css">
   </head>
   <body>
-    <main class="alfa-entry">
+    <main class="alfa-entry" data-loading>
       <div id="alfa-dashboard"></div>
+      <div class="alfa-entry__loading">
+        <p id="alfa-loading-message" role="status">Загружаем Альфа-Бизнес…</p>
+        <button id="alfa-loading-retry" type="button" hidden>Повторить</button>
+      </div>
     </main>
+    <script>
+      const dashboard = document.getElementById('alfa-dashboard')
+      const observer = new MutationObserver(() => {
+        const image = dashboard.querySelector('.alfa-entry__image')
+        if (!image) return
+        observer.disconnect()
+
+        image.decode().then(() => {
+          dashboard.parentElement.removeAttribute('data-loading')
+        }, () => {
+          document.getElementById('alfa-loading-message').textContent = 'Не удалось загрузить Альфа-Бизнес.'
+          const retry = document.getElementById('alfa-loading-retry')
+          retry.addEventListener('click', () => window.location.reload())
+          retry.hidden = false
+        })
+      })
+      observer.observe(dashboard, { childList: true })
+    </script>
   </body>
 </html>
