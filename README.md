@@ -21,6 +21,47 @@
 выбранные версии образов и код развёртывания. Приложения собираются в своих
 репозиториях; сервер получает готовые образы из GHCR и ничего не собирает.
 
+## Локальный запуск через Docker
+
+**Чтобы открыть всё приложение**, скачайте семь репозиториев ветки `main-final` в общий каталог. В нём должны находиться `product`, `Account-Service`, `News-Collector-Service`, `Business-Impact-Service`, `Insight-Service`, `Api-Gateway` и `Ml`. Из этого каталога запустите штатный скрипт Product в PowerShell 7. Нужен работающий Docker с Compose v2.
+
+```powershell
+if ($IsLinux -or $IsMacOS) {
+    $env:LOCAL_UID = id -u
+    $env:LOCAL_GID = id -g
+}
+./product/up.ps1 -Workspace (Get-Location).Path
+```
+
+Скрипт собирает сервисы из исходников и подготавливает местные базы и учётные записи. После запуска откройте [готовность Gateway](http://localhost:8088/readyz) и [вход в приложение](http://localhost:8080/login). Команды клонирования и путь к данным для входа приведены в [инструкции полного проекта](https://github.com/Alfa-future-hack-okoAI/Docs/blob/main-final/docs/local-development.md#весь-проект-с-нуля-через-docker).
+
+**Чтобы проверить именно Compose из Deployment**, можно поднять локально его PostgreSQL для Account. Следующий пример выполняется из корня Deployment в Bash и использует Python 3. При первом запуске создайте каталог с локальными настройками и задайте сети отдельное имя:
+
+```bash
+OKO_LOCAL_DIR="$(mktemp -d)"
+python3 scripts/init_secrets.py "$OKO_LOCAL_DIR"
+printf '%s\n' 'networks:' '  backend:' '    name: oko-deployment-local-backend' > "$OKO_LOCAL_DIR/network.yaml"
+```
+
+В том же терминале определите команду для своего Compose-проекта. Манифесты из `images/` нужны Compose для чтения конфигурации. Запущенной базе достаточно публичного образа PostgreSQL.
+
+```bash
+dc_local() {
+  docker compose -p oko-deployment-local \
+    --env-file "$OKO_LOCAL_DIR/shared/production.env" \
+    --env-file images/account.env --env-file images/business-impact.env \
+    --env-file images/news-collector.env \
+    -f compose.yaml -f "$OKO_LOCAL_DIR/network.yaml" "$@"
+}
+
+dc_local config --quiet
+dc_local up -d --wait account-db
+dc_local exec -T account-db pg_isready -U account -d account_service
+dc_local stop account-db
+```
+
+Ожидаемый ответ PostgreSQL — `accepting connections`. Для повторного запуска с тем же томом сохраните путь `OKO_LOCAL_DIR`: в этом каталоге находится пароль, с которым инициализирована база.
+
 ## Автоматический сценарий
 
 1. Разработчик открывает PR из dev в main сервиса.
