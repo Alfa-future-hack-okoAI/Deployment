@@ -180,13 +180,55 @@ dev.alfahack-okoai.ru {
 
 team-okoai.ru {
 	encode zstd gzip
-	header -Server
-	header X-Robots-Tag "noindex"
+	header {
+		X-Robots-Tag "noindex"
+		Cache-Control "no-store"
+		-Server
+	}
 	route {
 		respond /robots.txt <<ROBOTS
 			User-agent: *
 			Disallow:
 			ROBOTS
+		redir / /alfa/index.html 302
+
+		@tabsBusinessImpactCompact {
+			method GET
+			path /api/business-impact-service/v1/feed /api/business-impact-service/v1/summary
+			query view=compact
+		}
+		handle @tabsBusinessImpactCompact {
+			uri strip_prefix /api/business-impact-service
+			reverse_proxy bi-api-team-dev:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+
+		@tabsBusinessImpactCards {
+			method GET
+			path /api/business-impact-service/v1/summary/cards/*
+		}
+		handle @tabsBusinessImpactCards {
+			uri strip_prefix /api/business-impact-service
+			reverse_proxy bi-api-team-dev:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+
+		@insightService path /api/insight-service /api/insight-service/*
+		reverse_proxy @insightService api-gateway-team-dev:8088
+
+		@accountDev path_regexp accountDev ^(/api/account-service/openapi[.]json|/api/account-service/users/me/contacts(/import|/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|/api/account-service/companies/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-preparations(/current)?)$
+		reverse_proxy @accountDev account-api-team-dev:8000 {
+			header_up -X-Service-Key
+			header_up -X-User-ID
+			header_up -X-Role
+		}
+
 		@api path /api /api/*
 		handle @api {
 			request_body {
@@ -200,9 +242,25 @@ team-okoai.ru {
 				header_up Host {http.request.host}
 			}
 		}
-		handle {
-			reverse_proxy product-web:80
+
+		@alfaProfile path /alfa/product-profile /alfa/product-profile/
+		rewrite @alfaProfile /alfa/product-shell.html
+
+		@alfaConnect path /alfa/connect /alfa/connect/
+		rewrite @alfaConnect /alfa/product-shell.html
+
+		@alfaLoginAlfa {
+			path /login
+			query from=alfa
 		}
+		@alfaLoginDashboard {
+			path /login
+			query from=alfa-dashboard
+		}
+		rewrite @alfaLoginAlfa /alfa/product-shell.html
+		rewrite @alfaLoginDashboard /alfa/product-shell.html
+
+		reverse_proxy web-team-dev:80
 	}
 }
 
@@ -214,6 +272,40 @@ api.team-okoai.ru {
 		request_body {
 			max_size 22MB
 		}
+		@tabsBusinessImpactCompact {
+			method GET
+			path /api/business-impact-service/v1/feed /api/business-impact-service/v1/summary
+			query view=compact
+		}
+		handle @tabsBusinessImpactCompact {
+			uri strip_prefix /api/business-impact-service
+			reverse_proxy bi-api-team-dev:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+
+		@tabsBusinessImpactCards {
+			method GET
+			path /api/business-impact-service/v1/summary/cards/*
+		}
+		handle @tabsBusinessImpactCards {
+			uri strip_prefix /api/business-impact-service
+			reverse_proxy bi-api-team-dev:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+
+		@accountDev path_regexp accountDev ^(/api/account-service/openapi[.]json|/api/account-service/users/me/contacts(/import|/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|/api/account-service/companies/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-preparations(/current)?)$
+		reverse_proxy @accountDev account-api-team-dev:8000 {
+			header_up -X-Service-Key
+			header_up -X-User-ID
+			header_up -X-Role
+		}
+
 		@account path /api/account-service /api/account-service/*
 		handle @account {
 			reverse_proxy account-api-team:8000 {
