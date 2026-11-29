@@ -95,8 +95,35 @@ dev.alfahack-okoai.ru {
 		# Корень dev — точка входа: главная Альфа-Бизнеса с виджетом «Альфа Око»
 		redir / /alfa/index.html 302
 
+		@tabsBusinessImpactCompact {
+			method GET
+			path /api/business-impact-service/v1/feed /api/business-impact-service/v1/summary
+			query view=compact
+		}
+		handle @tabsBusinessImpactCompact {
+			uri strip_prefix /api/business-impact-service
+			reverse_proxy bi-api-tabs-dev:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+
+		@tabsBusinessImpactCards {
+			method GET
+			path /api/business-impact-service/v1/summary/cards/*
+		}
+		handle @tabsBusinessImpactCards {
+			uri strip_prefix /api/business-impact-service
+			reverse_proxy bi-api-tabs-dev:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+
 		@insightService path /api/insight-service /api/insight-service/*
-		reverse_proxy @insightService api-gateway-dev:8088
+		reverse_proxy @insightService api-gateway-tabs-dev:8088
 
 		@accountDev path_regexp accountDev ^(/api/account-service/openapi[.]json|/api/account-service/users/me/contacts(/import|/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|/api/account-service/companies/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-preparations(/current)?)$
 		reverse_proxy @accountDev account-api-dev:8000 {

@@ -1,0 +1,90 @@
+name: okoai-tabs-dev
+
+services:
+  bi-api-tabs-dev:
+    image: ${BI_TABS_IMAGE:?Set BI_TABS_IMAGE to the existing BI image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TABS_DEV_ENV_DIR:?Set TABS_DEV_ENV_DIR}/bi.env
+        format: raw
+    command: [uvicorn, 'src.main:app', --host, 0.0.0.0, --port, '8000', --root-path, /api/business-impact-service]
+    volumes:
+      - type: bind
+        source: ${TABS_BI_SOURCE_DIR:?Set TABS_BI_SOURCE_DIR}
+        target: /app/src
+        read_only: true
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [bi-api-tabs-dev]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  insight-tabs-dev:
+    image: ${INSIGHT_TABS_IMAGE:?Set INSIGHT_TABS_IMAGE to the existing Insight image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TABS_DEV_ENV_DIR:?Set TABS_DEV_ENV_DIR}/insight.env
+        format: raw
+    environment:
+      LISTEN_ADDR: :8082
+      BI_URL: http://bi-api-tabs-dev:8000
+      ML_URL: http://ml:8090
+    volumes:
+      - type: bind
+        source: ${TABS_INSIGHT_BINARY:?Set TABS_INSIGHT_BINARY to the verified linux/amd64 binary}
+        target: /app/insight
+        read_only: true
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [insight-tabs-dev]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8082/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  api-gateway-tabs-dev:
+    image: ${GATEWAY_TABS_IMAGE:?Set GATEWAY_TABS_IMAGE to the existing Gateway image ID or digest}
+    pull_policy: never
+    platform: linux/amd64
+    env_file:
+      - path: ${TABS_DEV_ENV_DIR:?Set TABS_DEV_ENV_DIR}/gateway.env
+        format: raw
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8088
+      ACCOUNT_URL: http://account-api:8000
+      BUSINESS_IMPACT_URL: http://bi-api-tabs-dev:8000
+      INSIGHT_URL: http://insight-tabs-dev:8082
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks:
+      backend:
+        aliases: [api-gateway-tabs-dev]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8088/readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+networks:
+  backend:
+    external: true
+    name: okoai-backend
