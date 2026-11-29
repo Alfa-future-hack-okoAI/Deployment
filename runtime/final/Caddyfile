@@ -161,3 +161,98 @@ dev.alfahack-okoai.ru {
 		file_server
 	}
 }
+
+(team-cors) {
+	@allowed_origin header_regexp Origin ^https://team-okoai[.]ru$|^http://localhost:(5173|3000)$
+	header @allowed_origin {
+		Access-Control-Allow-Origin "{http.request.header.Origin}"
+		Access-Control-Allow-Methods "GET, POST, PATCH, PUT, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Authorization, Content-Type, Idempotency-Key, X-Request-ID"
+		Access-Control-Expose-Headers "Location, Content-Disposition, WWW-Authenticate"
+		Vary Origin
+	}
+	@preflight {
+		method OPTIONS
+		header_regexp Origin ^https://team-okoai[.]ru$|^http://localhost:(5173|3000)$
+	}
+	respond @preflight 204
+}
+
+team-okoai.ru {
+	encode zstd gzip
+	header -Server
+	header X-Robots-Tag "noindex"
+	respond /robots.txt <<ROBOTS
+		User-agent: *
+		Disallow:
+		ROBOTS
+	route {
+		@api path /api /api/*
+		handle @api {
+			request_body {
+				max_size 25MB
+			}
+			reverse_proxy api-gateway-team:8088 {
+				transport http {
+					response_header_timeout 225s
+				}
+				flush_interval -1
+				header_up Host {http.request.host}
+			}
+		}
+		handle {
+			reverse_proxy product-web:80
+		}
+	}
+}
+
+api.team-okoai.ru {
+	route {
+		import team-cors
+		encode zstd gzip
+		header -Server
+		request_body {
+			max_size 22MB
+		}
+		@account path /api/account-service /api/account-service/*
+		handle @account {
+			reverse_proxy account-api-team:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+		handle_path /api/business-impact-service/* {
+			reverse_proxy bi-api-team:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+		handle_path /api/news-collector-service/* {
+			reverse_proxy news-api:8000 {
+				header_up -X-Service-Key
+				header_up -X-User-ID
+				header_up -X-Role
+			}
+		}
+		handle {
+			respond "Маршрут не найден" 404
+		}
+	}
+}
+
+auth.team-okoai.ru {
+	header -Server
+	@oidc path /realms/account-hack/* /resources/* /robots.txt
+	handle @oidc {
+		reverse_proxy keycloak-team:8080
+	}
+	handle {
+		respond "Маршрут не найден" 404
+	}
+}
+
+www.team-okoai.ru {
+	redir https://team-okoai.ru{uri} 308
+}
